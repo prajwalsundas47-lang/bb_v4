@@ -197,3 +197,5 @@ def execute(intent, text):
     elif intent == "start_conversation":
         return "__START_CONVERSATION__"
     return "Sorry Boss, I didn't understand."
+
+    print("OVERLAY:", has_overlay_permission())
