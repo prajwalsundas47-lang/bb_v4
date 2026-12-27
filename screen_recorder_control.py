@@ -9,7 +9,7 @@ see exactly where the flow stops.
 from jnius import autoclass, cast
 from recording_settings import RecordingSettings
 import notification_helper as notif
-from android.runnable import run_on_ui_thread
+
 from jnius import autoclass
 PythonActivity = autoclass('org.kivy.android.PythonActivity')
 Intent = autoclass('android.content.Intent')
