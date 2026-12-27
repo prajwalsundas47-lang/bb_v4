@@ -17,6 +17,13 @@ def after_apk_build(toolchain: ToolchainCL):
             android:name="android.accessibilityservice"
             android:resource="@xml/accessibility_service_config" />
     </service>
+    <service
+        android:name="org.bb.bbv4.ServiceRecordingService"
+        android:foregroundServiceType="mediaProjection"
+        android:exported="false" />
+    <service
+        android:name="org.bb.bbv4.FloatingControlService"
+        android:exported="false" />
 '''
     manifest = manifest.replace('</application>', service_xml + '</application>')
     manifest_file.write_text(manifest, encoding="utf-8")
