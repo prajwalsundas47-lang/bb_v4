@@ -1,397 +1,319 @@
-import math
-import random
 import datetime
+import math
+import re
 import traceback
 
-from kivy.core.window import Window
-from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.gridlayout import GridLayout
-from kivy.uix.scrollview import ScrollView
-from kivy.uix.widget import Widget
-from kivy.uix.label import Label
-from kivy.uix.textinput import TextInput
-from kivy.uix.button import Button
-from kivy.graphics import Color, Rectangle, Ellipse, Line, PushMatrix, PopMatrix, Rotate
 from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.graphics import Color, Ellipse, Line, Rectangle
+from kivy.graphics.texture import Texture
+from kivy.metrics import dp, sp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.label import Label
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.textinput import TextInput
+from kivy.uix.widget import Widget
+from kivy.utils import escape_markup
+
+from bb_notify import register as register_notifier
+from screen_recorder_control import is_recording
 from settings import get_setting
 from voice import speak, start_listening, start_always_listening, stop_always_listening
-from bb_notify import register as register_notifier
-# --- Futuristic dark theme palette ---
-BG_COLOR = (0.02, 0.03, 0.05, 1)
-ACCENT = (0.16, 0.85, 0.95, 1)          # electric cyan — idle / speaking
-ACCENT_DIM = (0.10, 0.45, 0.50, 1)
-LISTEN_COLOR = (1.0, 0.30, 0.42, 1)     # pink/red — listening
-THINK_COLOR = (1.0, 0.70, 0.13, 1)      # amber — thinking
-PANEL_COLOR = (0.05, 0.07, 0.10, 1)
-TEXT_COLOR = (0.80, 0.95, 0.98, 1)
 
-Window.clearcolor = BG_COLOR
+IVORY = (0.980, 0.976, 0.961, 1)
+IVORY_DARK = (0.910, 0.902, 0.863, 1)
+SLATE = (0.078, 0.078, 0.075, 1)
+MUTED = (0.45, 0.44, 0.41, 1)
+CLAY = (0.851, 0.467, 0.341, 1)
+CLEAR = (0, 0, 0, 0)
 
-STATE_COLORS = {
-    "idle": ACCENT[:3],
-    "listening": LISTEN_COLOR[:3],
-    "thinking": THINK_COLOR[:3],
-    "speaking": ACCENT[:3],
-}
-STATE_SPEED = {"idle": 1.0, "listening": 2.2, "thinking": 1.6, "speaking": 1.8}
+Window.clearcolor = IVORY
+# Slides the screen up so the keyboard never covers the text box
+Window.softinput_mode = "below_target"
+
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2300-\u27BF\u2B00-\u2BFF\uFE0F]+")
+SECRET = re.compile(r"(?i)^(set \S*(?:key|token) to ).+")
 
 
-class GlowButton(Button):
-    """A flat, cyan-accented button matching the HUD theme."""
-
-    def __init__(self, **kwargs):
-        super().__init__(
-            background_normal="",
-            background_down="",
-            background_color=ACCENT_DIM,
-            color=(0, 0, 0, 1),
-            bold=True,
-            **kwargs
-        )
+def text_label(text="", size=12, color=SLATE, halign="left", **kw):
+    label = Label(text=text, font_size=sp(size), color=color, halign=halign,
+                  valign="middle", **kw)
+    label.bind(size=lambda w, s: setattr(w, "text_size", s))
+    return label
 
 
-...
-class BBUI(BoxLayout):
-    def __init__(self, callback, **kwargs):
-        ...
-        register_notifier(self._on_async_notify)
+class Tile(Button):
+    """Thin outlined box that fills with slate when selected."""
 
-    def _on_async_notify(self, msg):
-        def update(dt):
-            self._append_chat(f"\n\n[color=2ad9f2]BB:[/color] {msg}")
-            self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
-        Clock.schedule_once(update, 0)
+    def __init__(self, outline=True, **kw):
+        super().__init__(background_normal="", background_down="",
+                         background_color=CLEAR, color=SLATE, font_size=sp(13),
+                         halign="left", valign="middle", **kw)
+        self.outline = outline
+        self.selected = False
+        self.padding = [dp(10), dp(4)]
+        self.bind(size=self._draw, pos=self._draw, state=self._draw)
+        self.bind(size=lambda w, s: setattr(w, "text_size", s))
+
+    def select(self, on):
+        self.selected = on
+        self._draw()
+
+    def _draw(self, *args):
+        on = self.selected or self.state == "down"
+        self.background_color = SLATE if on else CLEAR
+        self.color = IVORY if on else SLATE
+        self.canvas.after.clear()
+        if self.outline:
+            with self.canvas.after:
+                Color(*(CLAY if on else SLATE))
+                Line(rectangle=(self.x, self.y, self.width, self.height), width=1)
 
 
-class HUDCore(Widget):
-    """
-    Animated AI core — pulsing glow center, two counter-rotating
-    segmented rings, a slow ring of orbiting particles, and a live
-    waveform strip along the bottom. Everything is drawn with plain
-    canvas instructions (no images/shaders) at ~30fps, so it stays
-    lightweight on low-end devices.
+class Cube(Widget):
+    """Wireframe cube on a turning ring. Its motion shows what BB is doing."""
+    SPEED = {"idle": 14, "listening": 45, "thinking": 220, "speaking": 60}
 
-    Call set_state("idle" | "listening" | "thinking" | "speaking") to
-    drive color + animation speed.
-    """
-
-    
-
-    def set_state(self, state):
-        self.state = state
+    def __init__(self, on_angle, **kw):
+        super().__init__(**kw)
+        self.state, self.angle, self.t = "idle", 35.0, 0.0
+        self.on_angle = on_angle
+        Clock.schedule_interval(self._tick, 1 / 30)
 
     def _tick(self, dt):
-        self._t += dt
-        listening = self.state == "listening"
+        self.t += dt
+        self.angle = (self.angle + self.SPEED[self.state] * dt) % 360
+        self.on_angle(int(self.angle))
+        self._draw()
 
-        for p in self._particles:
-            p["angle"] = (p["angle"] + p["speed"] * dt * (2 if listening else 1)) % 360
+    def _draw(self):
+        pulse = {"listening": 0.10 * math.sin(self.t * 9),
+                 "speaking": 0.07 * math.sin(self.t * 15)}.get(self.state, 0)
+        size = min(self.width, self.height) * 0.25 * (1 + pulse)
+        cx, cy = self.center_x, self.center_y + self.height * 0.08
+        a = math.radians(self.angle)
+        tilt = math.radians(32)
+        points = []
+        for x in (-1, 1):
+            for y in (-1, 1):
+                for z in (-1, 1):
+                    rx = x * math.cos(a) + z * math.sin(a)
+                    rz = z * math.cos(a) - x * math.sin(a)
+                    ry = y * math.cos(tilt) - rz * math.sin(tilt)
+                    depth = y * math.sin(tilt) + rz * math.cos(tilt)
+                    points.append((cx + rx * size, cy + ry * size, depth))
+        back = min(range(8), key=lambda i: points[i][2])
+        active = self.state != "idle" or is_recording()
+        rw, rh = size * 3.8, size * 1.3
+        ring = (cx - rw / 2, cy - size * 1.5 - rh / 2, rw, rh)
 
-        for i in range(len(self._wave_levels)):
-            target = random.uniform(0.1, 1.0) if listening else 0.12
-            rate = 0.5 if listening else 0.1
-            self._wave_levels[i] += (target - self._wave_levels[i]) * rate
-
-        self._redraw()
-
-    def _redraw(self, *args):
         self.canvas.clear()
-        if self.width <= 0 or self.height <= 0:
-            return
-
-        cx = self.center_x
-        cy = self.center_y + self.height * 0.08
-        base_r = min(self.width, self.height) * 0.30
-
-        color = STATE_COLORS.get(self.state, ACCENT)
-        speed_mult = STATE_SPEED.get(self.state, 1.0)
-
         with self.canvas:
-            # --- orbiting particles ---
-            Color(*color, 0.55)
-            for p in self._particles:
-                rad = math.radians(p["angle"])
-                pr = base_r * 1.9 + p["r_offset"]
-                px = cx + pr * math.cos(rad)
-                py = cy + pr * math.sin(rad)
-                Ellipse(pos=(px - 2, py - 2), size=(4, 4))
-
-            # --- counter-rotating segmented rings ---
-            for ring_i, (radius_mult, seg_count, width) in enumerate([(1.55, 10, 2.2), (1.25, 16, 1.6)]):
-                PushMatrix()
-                angle = (self._t * 30 * speed_mult * (1 if ring_i == 0 else -1)) % 360
-                Rotate(angle=angle, origin=(cx, cy))
-                Color(*color, 0.75 if ring_i == 0 else 0.45)
-                r = base_r * radius_mult
-                gap = 360 / seg_count
-                for s in range(seg_count):
-                    start = s * gap
-                    end = start + gap * 0.6
-                    Line(circle=(cx, cy, r, start, end), width=width)
-                PopMatrix()
-
-            # --- pulsing glow core ---
-            if self.state == "listening":
-                pulse = 1.0 + 0.25 * abs(math.sin(self._t * 6))
-            elif self.state == "thinking":
-                pulse = 1.0 + 0.12 * abs(math.sin(self._t * 3))
-            elif self.state == "speaking":
-                pulse = 1.0 + 0.18 * abs(math.sin(self._t * 8))
-            else:
-                pulse = 1.0 + 0.06 * abs(math.sin(self._t * 1.4))
-
-            for layer, alpha in [(1.6, 0.06), (1.15, 0.14), (0.8, 0.30)]:
-                Color(*color, alpha)
-                rr = base_r * layer * pulse
-                Ellipse(pos=(cx - rr, cy - rr), size=(rr * 2, rr * 2))
-
-            Color(*color, 0.9)
-            core_r = base_r * 0.42 * pulse
-            Ellipse(pos=(cx - core_r, cy - core_r), size=(core_r * 2, core_r * 2))
-
-            # --- waveform strip along the bottom ---
-            bar_count = len(self._wave_levels)
-            total_w = self.width * 0.7
-            bar_w = total_w / bar_count * 0.6
-            gap_w = total_w / bar_count
-            start_x = cx - total_w / 2
-            base_y = self.y + self.height * 0.06
-            max_h = self.height * 0.14
-
-            Color(*color, 0.8)
-            for i, level in enumerate(self._wave_levels):
-                h = max(3, max_h * level)
-                x = start_x + i * gap_w
-                Rectangle(pos=(x, base_y), size=(bar_w, h))
+            for i in range(4, 0, -1):  # soft shadow
+                Color(0.08, 0.08, 0.07, 0.035)
+                w, h = size * i * 0.6, size * i * 0.18
+                Ellipse(pos=(cx - w / 2, cy - size * 1.6 - h / 2), size=(w, h))
+            Color(*SLATE[:3], 0.5)
+            Line(ellipse=ring, width=1)
+            Color(*(CLAY if active else SLATE))
+            start = self.angle
+            Line(ellipse=ring + (start, start + (90 if active else 40)), width=dp(2))
+            for i in range(8):
+                for bit in (1, 2, 4):
+                    j = i ^ bit
+                    if j > i:
+                        hidden = back in (i, j)
+                        Color(*SLATE[:3], 0.22 if hidden else 1)
+                        Line(points=points[i][:2] + points[j][:2],
+                             width=1 if hidden else dp(1.3))
 
 
 class BBUI(BoxLayout):
-
     def __init__(self, callback, **kwargs):
-        super().__init__(orientation="vertical", padding=16, spacing=10, **kwargs)
-
+        super().__init__(orientation="vertical", padding=dp(16), spacing=dp(10), **kwargs)
         self.callback = callback
+        self._wake_on = False
+        self._busy = False
+        self._idle_event = None
 
+        texture = Texture.create(size=(1, 2), colorfmt="rgba")
+        pixels = bytes(int(v * 255) for c in (IVORY_DARK, IVORY) for v in c)
+        texture.blit_buffer(pixels, colorfmt="rgba", bufferfmt="ubyte")
+        texture.mag_filter = "linear"
         with self.canvas.before:
-            Color(*BG_COLOR)
-            self._bg_rect = Rectangle(pos=self.pos, size=self.size)
+            Color(1, 1, 1, 1)
+            self._bg = Rectangle(texture=texture)
         self.bind(pos=self._update_bg, size=self._update_bg)
 
-        # --- Header: title + live clock/date ---
-        header = BoxLayout(orientation="vertical", size_hint=(1, 0.10), spacing=2)
-
-        self.title_label = Label(
-            text="[b]B B   V 4[/b]",
-            markup=True,
-            halign="left",
-            valign="top",
-            color=ACCENT,
-            font_size="18sp",
-            size_hint=(1, 0.55)
-        )
-        self.title_label.bind(size=lambda w, s: setattr(w, "text_size", s))
-
-        self.clock_label = Label(
-            text="",
-            halign="left",
-            valign="top",
-            color=(0.5, 0.7, 0.75, 1),
-            font_size="12sp",
-            size_hint=(1, 0.45)
-        )
-        self.clock_label.bind(size=lambda w, s: setattr(w, "text_size", s))
-
-        header.add_widget(self.title_label)
-        header.add_widget(self.clock_label)
+        now = datetime.datetime.now()
+        header = BoxLayout(size_hint_y=None, height=dp(24))
+        self.date_label = text_label(now.strftime("%a  ——  %d %B"), 13)
+        header.add_widget(self.date_label)
+        header.add_widget(text_label(now.strftime("%Y"), 13, halign="right",
+                                     size_hint_x=0.3))
         self.add_widget(header)
-        Clock.schedule_interval(self._update_clock, 1)
-        self._update_clock(0)
 
-        # --- Animated HUD core ---
-        self.hud = HUDCore(size_hint=(1, 0.30))
-        self.add_widget(self.hud)
+        # Tools on the left, cube in the middle
+        stage = BoxLayout(size_hint_y=0.42, spacing=dp(6))
+        tools = BoxLayout(orientation="vertical", size_hint_x=0.34, spacing=dp(4))
+        tools.add_widget(text_label("Tools", 11, MUTED))
+        self.voice_tile = self._tile(tools, "Voice", self.voice_mode)
+        self.wake_tile = self._tile(tools, "Wake", self.toggle_wake)
+        self.record_tile = self._tile(tools, "Record", self.toggle_record)
+        self._tile(tools, "Camera", lambda *a: self.run("take a photo"))
+        self._tile(tools, "Torch", self.toggle_torch)
+        self._torch_on = False
+        stage.add_widget(tools)
 
-        # --- Status indicator ---
-        self.status = Label(
-            text="[color=2ad9f2]● SYSTEM ONLINE[/color]",
-            markup=True,
-            size_hint=(1, 0.05),
-            color=ACCENT,
-            font_size="14sp"
-        )
-        self.add_widget(self.status)
+        middle = BoxLayout(orientation="vertical")
+        self.degrees = text_label("35°", 26, halign="center", size_hint_y=None, height=dp(34))
+        self.status = text_label("Ready", 11, MUTED, "center",
+                                 size_hint_y=None, height=dp(18))
+        self.cube = Cube(lambda a: setattr(self.degrees, "text", "%d°" % a))
+        for widget in (self.cube, self.status, self.degrees):
+            middle.add_widget(widget)
+        stage.add_widget(middle)
+        self.add_widget(stage)
 
-        # --- Chat log (scrollable) ---
-        self.chat = Label(
-            text="Welcome Boss. All systems ready.",
-            halign="left",
-            valign="top",
-            size_hint_y=None,
-            color=TEXT_COLOR,
-            markup=True
-        )
+        quick = GridLayout(cols=4, size_hint_y=None, height=dp(54), spacing=dp(6))
+        for name, command in (("Time", "time"), ("Date", "date"),
+                              ("Weather", "weather"), ("Memory", "what do you remember")):
+            self._tile(quick, name, lambda *a, c=command: self.run(c))
+        self.add_widget(quick)
+
+        self.chat = Label(text="Welcome, Boss.", markup=True, color=SLATE,
+                          font_size=sp(14), halign="left", valign="top",
+                          size_hint_y=None)
         self.chat.bind(texture_size=self._on_chat_texture)
+        self.scroll = ScrollView(do_scroll_x=False, size_hint_y=0.36)
+        self.scroll.bind(width=lambda w, v: setattr(self.chat, "text_size", (v, None)))
+        self.scroll.add_widget(self.chat)
+        self.add_widget(self.scroll)
 
-        self.chat_scroll = ScrollView(size_hint=(1, 0.38), do_scroll_x=False)
-        self.chat_scroll.bind(width=self._update_chat_text_width)
-        self.chat_scroll.add_widget(self.chat)
-        self.add_widget(self.chat_scroll)
-
-        # --- Input row ---
-        self.input = TextInput(
-            hint_text="Type a command...",
-            multiline=False,
-            size_hint=(1, 0.08),
-            background_color=PANEL_COLOR,
-            foreground_color=TEXT_COLOR,
-            cursor_color=ACCENT,
-            hint_text_color=(0.4, 0.5, 0.55, 1),
-            padding=[12, 12, 12, 12]
-        )
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        self.input = TextInput(hint_text="Type a command", multiline=False,
+                               font_size=sp(16), padding=[dp(12), dp(12)],
+                               background_normal="", background_active="",
+                               background_color=(1, 1, 1, 1),
+                               foreground_color=SLATE, cursor_color=CLAY,
+                               hint_text_color=MUTED)
         self.input.bind(on_text_validate=self.send)
-        self.add_widget(self.input)
+        row.add_widget(self.input)
+        send = self._tile(row, "Send", self.send)
+        send.size_hint_x = None
+        send.width = dp(72)
+        self.add_widget(row)
 
-        # --- Buttons ---
-        buttons = GridLayout(cols=3, size_hint=(1, 0.09), spacing=12)
-
-        self.mic = GlowButton(text="MIC")
-        self.mic.bind(on_press=self.voice_mode)
-        buttons.add_widget(self.mic)
-
-        self.send_btn = GlowButton(text="SEND")
-        self.send_btn.bind(on_press=self.send)
-        buttons.add_widget(self.send_btn)
-
-        self._wake_on = False
-        self.wake_btn = GlowButton(text="WAKE: OFF")
-        self.wake_btn.bind(on_press=self.toggle_wake)
-        buttons.add_widget(self.wake_btn)
-
-        self.add_widget(buttons)
         register_notifier(self._on_async_notify)
 
+    def _tile(self, parent, text, action):
+        tile = Tile(text=text)
+        tile.bind(on_release=action)
+        parent.add_widget(tile)
+        return tile
+
     def _update_bg(self, *args):
-        self._bg_rect.pos = self.pos
-        self._bg_rect.size = self.size
-
-    def _update_clock(self, dt):
-        now = datetime.datetime.now()
-        self.clock_label.text = now.strftime("%I:%M %p") + "   " + now.strftime("%d %b %Y")
-
-    def _update_chat_text_width(self, *args):
-        self.chat.text_size = (self.chat_scroll.width, None)
+        self._bg.pos, self._bg.size = self.pos, self.size
 
     def _on_chat_texture(self, *args):
         self.chat.height = self.chat.texture_size[1]
-        Clock.schedule_once(lambda dt: setattr(self.chat_scroll, "scroll_y", 0), 0)
+        Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0)
 
-    def _on_async_notify(self, msg):
-        def update(dt):
-            self._append_chat(f"\n\n[color=2ad9f2]BB:[/color] {msg}")
-            self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
-        Clock.schedule_once(update, 0)
-    def _append_chat(self, text):
-        self.chat.text += text
+    def _say(self, who, text, color="141413"):
+        clean = escape_markup(EMOJI.sub("", str(text)).strip())
+        self.chat.text += "\n\n[color=%s][b]%s[/b][/color]  %s" % (color, who, clean)
 
-    def _set_status(self, text, color_hex="2ad9f2", hud_state="idle"):
-        self.status.text = f"[color={color_hex}]● {text}[/color]"
-        self.hud.set_state(hud_state)
+    def _set_state(self, state, label):
+        if self._idle_event:
+            self._idle_event.cancel()
+        self.cube.state = state
+        self.status.text = label
+        self.voice_tile.select(state == "listening" and not self._wake_on)
+
+    def _rest(self, *args):
+        self._set_state("idle", "Recording" if is_recording()
+                        else "Wake mode on" if self._wake_on else "Ready")
+        self.record_tile.select(is_recording())
+
+    def run(self, command, who="You"):
+        if not command or self._busy:
+            return
+        self._busy = True
+        self._say(who, SECRET.sub(r"\1••••", command), "73706A")
+        self._set_state("thinking", "Thinking")
+        # short delay so the thinking state is drawn before the work starts
+        Clock.schedule_once(lambda dt: self._finish(command), 0.4)
+
+    def _finish(self, command):
+        try:
+            reply = self.callback(command)
+        except Exception:
+            reply = "ERROR:\n" + traceback.format_exc()
+        self._busy = False
+        self._say("BB", reply, "D97757")
+        seconds = 0.5
+        if get_setting("voice_enabled"):
+            problem = speak(reply)
+            if problem:
+                self._say("BB", problem, "73706A")
+            else:
+                seconds = min(8, max(1.5, len(str(reply)) / 14))
+        self._set_state("speaking", "Speaking")
+        self._idle_event = Clock.schedule_once(self._rest, seconds)
 
     def send(self, *args):
         text = self.input.text.strip()
+        if text and not self._busy:
+            self.input.text = ""
+            self.run(text)
 
-        if not text:
+    def toggle_record(self, *args):
+        self.run("stop recording" if is_recording() else "start recording")
+
+    def toggle_torch(self, button):
+        if self._busy:
             return
-
-        self._set_status("PROCESSING...", "ffb020", "thinking")
-        try:
-            reply = self.callback(text)
-        except Exception:
-            reply = "⚠️ ERROR:\n" + traceback.format_exc()
-        self._append_chat(f"\n\n[color=888888]You:[/color] {text}\n[color=2ad9f2]BB:[/color] {reply}")
-        self.input.text = ""
-
-        if get_setting("voice_enabled"):
-            self._set_status("SPEAKING...", "2ad9f2", "speaking")
-            status = speak(reply)
-            if status:
-                self._append_chat(f"\n[color=666666]({status})[/color]")
-
-        self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
+        self._torch_on = not self._torch_on
+        button.select(self._torch_on)
+        self.run("torch on" if self._torch_on else "torch off")
 
     def voice_mode(self, *args):
-        self._set_status("LISTENING...", "ff4d6d", "listening")
-        self._append_chat("\n\n[color=2ad9f2]BB:[/color] 🎤 Listening...")
+        self._set_state("listening", "Listening")
         start_listening(self._on_voice_result)
 
     def _on_voice_result(self, text, error):
         def update(dt):
+            self._rest()
             if error:
-                self._append_chat(f"\n[color=666666](🎤 {error})[/color]")
-                self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
-                return
-
-            if not text:
-                self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
-                return
-
-            self._set_status("PROCESSING...", "ffb020", "thinking")
-            try:
-                reply = self.callback(text)
-            except Exception:
-                reply = "⚠️ ERROR:\n" + traceback.format_exc()
-            self._append_chat(f"\n\n[color=888888]You (voice):[/color] {text}\n[color=2ad9f2]BB:[/color] {reply}")
-
-            if get_setting("voice_enabled"):
-                self._set_status("SPEAKING...", "2ad9f2", "speaking")
-                status = speak(reply)
-                if status:
-                    self._append_chat(f"\n[color=666666]({status})[/color]")
-
-            self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
-
+                self._say("BB", error, "73706A")
+            elif text:
+                self.run(text, "You (voice)")
         Clock.schedule_once(update, 0)
 
     def toggle_wake(self, *args):
-        if not self._wake_on:
-            self._wake_on = True
-            self.wake_btn.text = "WAKE: ON"
-            self._append_chat("\n\n[color=2ad9f2]BB:[/color] 👂 Wake mode on — say 'Hey BB' any time.")
-            self._set_status("WAKE MODE ACTIVE", "2ad9f2", "idle")
+        self._wake_on = not self._wake_on
+        self.wake_tile.select(self._wake_on)
+        if self._wake_on:
+            self._say("BB", "Wake mode on. Say 'Hey BB' any time.", "D97757")
             start_always_listening(self._on_wake_command, self._on_wake_state)
         else:
-            self._wake_on = False
-            self.wake_btn.text = "WAKE: OFF"
             stop_always_listening()
-            self._append_chat("\n\n[color=2ad9f2]BB:[/color] 👂 Wake mode off.")
-            self._set_status("SYSTEM ONLINE", "2ad9f2", "idle")
+            self._say("BB", "Wake mode off.", "D97757")
+        self._rest()
 
     def _on_wake_state(self, state):
         def update(dt):
-            if not self._wake_on:
-                return
-            if state == "listening":
-                self._set_status("LISTENING FOR 'HEY BB'...", "ff4d6d", "listening")
+            if self._wake_on and not self._busy and state == "listening":
+                self._set_state("listening", "Say 'Hey BB'")
         Clock.schedule_once(update, 0)
 
     def _on_wake_command(self, command):
+        Clock.schedule_once(lambda dt: self.run(command, "You (voice)"), 0)
+
+    def _on_async_notify(self, msg):
         def update(dt):
-            if not command:
-                return
-
-            self._set_status("PROCESSING...", "ffb020", "thinking")
-            try:
-                reply = self.callback(command)
-            except Exception:
-                reply = "⚠️ ERROR:\n" + traceback.format_exc()
-            self._append_chat(f"\n\n[color=888888]You (voice):[/color] {command}\n[color=2ad9f2]BB:[/color] {reply}")
-
-            if get_setting("voice_enabled"):
-                self._set_status("SPEAKING...", "2ad9f2", "speaking")
-                status = speak(reply)
-                if status:
-                    self._append_chat(f"\n[color=666666]({status})[/color]")
-
-            self._set_status("WAKE MODE ACTIVE" if self._wake_on else "SYSTEM ONLINE", "2ad9f2", "idle")
-
+            self._say("BB", msg, "D97757")
+            self._rest()
         Clock.schedule_once(update, 0)
