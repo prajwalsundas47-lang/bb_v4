@@ -1,3 +1,5 @@
+import ssl
+import certifi
 try:
     import urllib.request
 except ImportError:
@@ -16,7 +18,7 @@ def get_weather(city=""):
         location = city.strip() if city else ""
         url = f"https://wttr.in/{location}?format=3"
 
-        with urllib.request.urlopen(url, timeout=6) as response:
+        with urllib.request.urlopen(url, timeout=6, context=ssl.create_default_context(cafile=certifi.where())) as response:
             data = response.read().decode("utf-8").strip()
             return f"🌦️ {data}"
 
