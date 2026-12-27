@@ -13,6 +13,8 @@ If no key is set, or the request fails (no internet, bad key, quota),
 speak_elevenlabs() returns a status string and voice.py falls back to
 the Android system TTS automatically — BB never goes silent.
 """
+import ssl
+import certifi
 
 import json
 import os
@@ -65,7 +67,7 @@ def speak_elevenlabs(text):
             method="POST"
         )
 
-        with urllib.request.urlopen(req, timeout=20) as response:
+        with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context(cafile=certifi.where())) as response:
             audio_bytes = response.read()
 
         return _play_audio(audio_bytes)
