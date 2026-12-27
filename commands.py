@@ -24,14 +24,7 @@ def execute(intent, text):
              return "Already recording, Boss."
           if not has_overlay_permission():
              request_overlay_permission()
-             return ""OVERLAY v2 = " + str(has_overlay_permission()— please grant it, then say start recording again."
-          from bb_notify import notify
-          start_recording(
-            on_error=lambda msg: notify(f"⚠️ {msg}"),
-            on_success=lambda msg: notify(f"✅ {msg}")
-          )
-          return "🎬 Requesting screen capture permission — tap 'Start now' on the dialog."
-
+             return "Please grant the overlay permission, then say start recording again."
     elif intent == "who_are_you":
         return "I am BB V4, your personal AI assistant."
 
