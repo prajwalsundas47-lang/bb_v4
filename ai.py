@@ -1,3 +1,5 @@
+import ssl
+import certifi
 import json
 import urllib.request
 import urllib.error
@@ -77,7 +79,7 @@ def think(text):
             method="POST"
         )
 
-        with urllib.request.urlopen(req, timeout=25) as response:
+        with urllib.request.urlopen(req, timeout=25, context=ssl.create_default_context(cafile=certifi.where())) as response:
             data = json.loads(response.read().decode("utf-8"))
 
         reply_parts = [
