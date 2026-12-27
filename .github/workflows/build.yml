@@ -26,7 +26,12 @@ jobs:
 
       - name: Install Buildozer
         run: |
-          pip3 install --upgrade buildozer cython==0.29.36
+          pip3 install --upgrade buildozer==1.6.0 cython==0.29.36
+
+      - name: Skip preview build-tools
+        run: |
+          FILE=$(python3 -c "import buildozer.targets.android as a; print(a.__file__)")
+          printf '\n_orig = TargetAndroid._android_list_build_tools_versions\nTargetAndroid._android_list_build_tools_versions = lambda self: [v for v in _orig(self) if "rc" not in str(v)]\n' >> "$FILE"
 
       - name: Use Java 17
         run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
@@ -34,10 +39,11 @@ jobs:
       - name: Build APK with Buildozer
         run: |
           yes | buildozer android debug
+
       - name: Dump generated AndroidManifest.xml on failure
         if: failure()
         run: cat .buildozer/android/platform/build-arm64-v8a/dists/bbv4/src/main/AndroidManifest.xml
-      
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
