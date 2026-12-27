@@ -21,3 +21,12 @@ def ask_expert(question, api_key):
         return "".join(p.get("text", "") for p in parts)
     except Exception as e:
         return f"Expert error: {e}"
+import threading
+from kivy.clock import Clock
+from expert import ask_expert
+
+def ask_in_background(question, api_key, show):
+    def work():
+        answer = ask_expert(question, api_key)
+        Clock.schedule_once(lambda dt: show(answer))
+    threading.Thread(target=work, daemon=True).start()
