@@ -117,7 +117,6 @@ def ensure_recording_permissions():
         ActivityCompat.requestPermissions(activity, missing, 202)
         return False
     return True
-@run_on_ui_thread
 
 def has_overlay_permission():
     Settings = autoclass('android.provider.Settings')
