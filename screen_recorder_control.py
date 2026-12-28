@@ -27,6 +27,7 @@ _busy = [False]
 _recorder = [None]
 _path = [None]
 _on_error = [None]
+_stop_receiver = [None]
 
 
 def _say(message):
@@ -120,8 +121,30 @@ def _begin(result_code, data, on_success, attempt):
     _recorder[0] = recorder
     _is_recording[0] = True
     _busy[0] = False
+    try:
+        _listen_for_stop()
+        if has_overlay_permission():
+            start_floating_control()
+    except Exception:
+        traceback.print_exc()
     if on_success:
         on_success("Recording started.")
+
+
+def _listen_for_stop():
+    """The floating STOP button sends this broadcast."""
+    if _stop_receiver[0]:
+        return
+    from android.broadcast import BroadcastReceiver
+
+    def on_stop(context, intent):
+        # no Clock here: Kivy pauses it while BB is in the background
+        if _is_recording[0]:
+            stop_recording()
+
+    receiver = BroadcastReceiver(on_stop, actions=[notif.ACTION_STOP])
+    receiver.start()
+    _stop_receiver[0] = receiver
 
 
 def _stop_service():
@@ -146,7 +169,6 @@ def stop_recording():
                 _say(f"Saved to {_path[0]}")
         except Exception as e:
             _say(f"Error while saving: {e}")
-    activity.sendBroadcast(Intent(notif.ACTION_STOP))
     _stop_service()
     try:
         stop_floating_control()
