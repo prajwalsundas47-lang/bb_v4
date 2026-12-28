@@ -19,9 +19,14 @@ public class SystemRecorder {
     private volatile boolean running;
     private boolean muxing;
     private int tracks;
+    private volatile String failure;
 
     public void start(MediaProjection p, int w, int h, int fps, int bitrate,
                       int dpi, String path) throws Exception {
+        // many phone encoders fail above 1280, so scale down and keep the shape
+        float scale = Math.min(1f, 1280f / Math.max(w, h));
+        w = Math.round(w * scale / 16) * 16;
+        h = Math.round(h * scale / 16) * 16;
         projection = p;
         projection.registerCallback(new MediaProjection.Callback() {},
                 new Handler(Looper.getMainLooper()));
@@ -114,13 +119,24 @@ public class SystemRecorder {
     }
 
     private void videoLoop() {
-        int track = -1;
-        while (running) track = drain(video, track, 10000);
-        video.signalEndOfInputStream();
-        drain(video, track, 100000);
+        try {
+            int track = -1;
+            while (running) track = drain(video, track, 10000);
+            video.signalEndOfInputStream();
+            drain(video, track, 100000);
+        } catch (Exception e) {
+            fail("video", e);
+        }
+    }
+
+    private void fail(String part, Exception e) {
+        android.util.Log.e("SystemRecorder", part + " failed", e);
+        if (running) failure = part + " encoder failed: " + e;
+        running = false;
     }
 
     private void audioLoop() {
+        try {
         int track = -1;
         while (running) {
             int i = audio.dequeueInputBuffer(10000);
@@ -132,9 +148,12 @@ public class SystemRecorder {
             }
             track = drain(audio, track, 0);
         }
+        } catch (Exception e) {
+            fail("audio", e);
+        }
     }
 
-    public void stop() {
+    public void stop() throws Exception {
         running = false;
         try {
             if (videoThread != null) videoThread.join(2000);
@@ -147,5 +166,6 @@ public class SystemRecorder {
         try { if (muxing) muxer.stop(); muxer.release(); } catch (Exception ignored) {}
         try { projection.stop(); } catch (Exception ignored) {}
         muxing = false;
+        if (failure != null) throw new Exception(failure);
     }
 }
