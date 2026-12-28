@@ -5,6 +5,7 @@ except ImportError:
     ANDROID = False
 
 import difflib
+import threading
 from kivy.clock import Clock
 
 try:
@@ -277,6 +278,58 @@ def _init_tts():
     listener = _TTSInitListener()
     _tts_listener_ref[0] = listener  # same GC-safety fix as the recognizer listeners
     _tts_engine = TextToSpeech(activity, listener)
+
+
+def stop_speaking():
+    """Cut off whatever BB is saying."""
+    _pending_speech.clear()
+    if not ANDROID:
+        return
+    try:
+        if _tts_engine is not None:
+            _tts_engine.stop()
+        import elevenlabs_tts
+        if elevenlabs_tts._player[0] is not None:
+            elevenlabs_tts._player[0].stop()
+    except Exception:
+        pass
+
+
+def is_speaking():
+    if not ANDROID:
+        return False
+    try:
+        import elevenlabs_tts
+        player = elevenlabs_tts._player[0]
+        if player is not None and player.isPlaying():
+            return True
+        return bool(_tts_engine is not None and _tts_engine.isSpeaking())
+    except Exception:
+        return False
+
+
+def speak_natural(text):
+    """ElevenLabs voice if a key is saved, otherwise Android's voice."""
+    from settings import get_setting
+    if not (ANDROID and get_setting("elevenlabs_api_key")
+            and get_setting("elevenlabs_enabled")):
+        return speak(text)
+    busy[0] = True
+
+    def work():
+        try:
+            from elevenlabs_tts import speak_elevenlabs
+            if speak_elevenlabs(text):  # a reason string means it failed
+                Clock.schedule_once(lambda dt: speak(text), 0)
+        finally:
+            busy[0] = False
+            import jnius
+            jnius.detach()
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+busy = [False]  # True while the natural voice is being downloaded
 
 
 def speak(text):
