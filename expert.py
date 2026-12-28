@@ -1,5 +1,6 @@
 import json, ssl, certifi, urllib.request
-
+import os
+from kivy.app import App
 URL = ("https://generativelanguage.googleapis.com/v1beta/"
        "models/gemini-helium:generateContent")
 PROMPT = ("You are an expert in physics, chemistry, botany, "
@@ -21,12 +22,19 @@ def ask_expert(question, api_key):
         return "".join(p.get("text", "") for p in parts)
     except Exception as e:
         return f"Expert error: {e}"
-import threading
-from kivy.clock import Clock
-from expert import ask_expert
+path = os.path.join(App.get_running_app().user_data_dir, "key.txt")
 
-def ask_in_background(question, api_key, show):
-    def work():
-        answer = ask_expert(question, api_key)
-        Clock.schedule_once(lambda dt: show(answer))
-    threading.Thread(target=work, daemon=True).start()
+if text.startswith("setkey "):
+    with open(path, "w") as f:
+        f.write(text[7:].strip())
+    self.add_message("Key saved")
+    return
+
+if text.lower().startswith("ask "):
+    if not os.path.exists(path):
+        self.add_message("First type: setkey YOUR_KEY")
+        return
+    with open(path) as f:
+        api_key = f.read()
+    ask_in_background(text[4:], api_key, self.add_message)
+    return
