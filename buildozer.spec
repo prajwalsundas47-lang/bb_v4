@@ -2,7 +2,7 @@
 title = BB V4
 package.name = bbv4
 package.domain = org.bb
-
+android.add_src = java
 source.dir = .
 source.include_exts = py,png,jpg,json,xml
 
