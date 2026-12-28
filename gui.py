@@ -5,12 +5,11 @@ import traceback
 
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle
-from kivy.graphics.texture import Texture
+from kivy.graphics import Color, Line, Point, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
-from kivy.uix.gridlayout import GridLayout
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
@@ -22,19 +21,36 @@ from screen_recorder_control import is_recording
 from settings import get_setting
 from voice import speak, start_listening, start_always_listening, stop_always_listening
 
-IVORY = (0.980, 0.976, 0.961, 1)
-IVORY_DARK = (0.910, 0.902, 0.863, 1)
-SLATE = (0.078, 0.078, 0.075, 1)
-MUTED = (0.45, 0.44, 0.41, 1)
-CLAY = (0.851, 0.467, 0.341, 1)
-CLEAR = (0, 0, 0, 0)
+BG = (0.035, 0.043, 0.114, 1)
+INK = (0.925, 0.933, 1, 1)
+SOFT = (0.608, 0.635, 0.8, 1)
+GLASS = (1, 1, 1, 0.06)
+LINE = (0.627, 0.667, 1, 0.18)
+VIOLET = (0.561, 0.482, 1, 1)
+CYAN = (0.31, 0.89, 1, 1)
 
-Window.clearcolor = IVORY
-# Slides the screen up so the keyboard never covers the text box
+Window.clearcolor = BG
 Window.softinput_mode = "below_target"
 
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2300-\u27BF\u2B00-\u2BFF\uFE0F]+")
 SECRET = re.compile(r"(?i)^(set \S*(?:key|token) to ).+")
+
+
+def panel(widget, fill=GLASS, line=LINE, radius=None):
+    """Rounded glass background that follows the widget."""
+    with widget.canvas.before:
+        color = Color(*fill)
+        rect = RoundedRectangle()
+        Color(*line)
+        edge = Line(width=1)
+
+    def draw(*args):
+        r = min(radius or dp(99), widget.height / 2)
+        rect.pos, rect.size, rect.radius = widget.pos, widget.size, [r]
+        edge.rounded_rectangle = (*widget.pos, *widget.size, r)
+
+    widget.bind(pos=draw, size=draw)
+    return color
 
 
 def text_label(text="", size=12, color=SLATE, halign="left", **kw):
@@ -44,90 +60,72 @@ def text_label(text="", size=12, color=SLATE, halign="left", **kw):
     return label
 
 
-class Tile(Button):
-    """Thin outlined box that fills with slate when selected."""
-
-    def __init__(self, outline=True, **kw):
+class Pill(Button):
+    def __init__(self, **kw):
         super().__init__(background_normal="", background_down="",
-                         background_color=CLEAR, color=SLATE, font_size=sp(13),
-                         halign="left", valign="middle", **kw)
-        self.outline = outline
+                         background_color=(0, 0, 0, 0), color=INK,
+                         font_size=sp(13), **kw)
         self.selected = False
-        self.padding = [dp(10), dp(4)]
-        self.bind(size=self._draw, pos=self._draw, state=self._draw)
-        self.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self.fill = panel(self)
+        self.bind(state=lambda *a: self._paint())
 
     def select(self, on):
         self.selected = on
-        self._draw()
+        self._paint()
 
-    def _draw(self, *args):
+    def _paint(self):
         on = self.selected or self.state == "down"
-        self.background_color = SLATE if on else CLEAR
-        self.color = IVORY if on else SLATE
-        self.canvas.after.clear()
-        if self.outline:
-            with self.canvas.after:
-                Color(*(CLAY if on else SLATE))
-                Line(rectangle=(self.x, self.y, self.width, self.height), width=1)
+        self.fill.rgba = (*VIOLET[:3], 0.55) if on else GLASS
 
 
-class Cube(Widget):
-    """Wireframe cube on a turning ring. Its motion shows what BB is doing."""
-    SPEED = {"idle": 14, "listening": 45, "thinking": 220, "speaking": 60}
+class Orb(Widget):
+    """Particle sphere. Its speed and ripple show what BB is doing."""
+    MODES = {"idle": (0.5, 0.05), "listening": (1.2, 0.18),
+             "thinking": (3.5, 0.08), "speaking": (1.8, 0.13)}
+    N = 360
 
-    def __init__(self, on_angle, **kw):
+    def __init__(self, **kw):
         super().__init__(**kw)
-        self.state, self.angle, self.t = "idle", 35.0, 0.0
-        self.on_angle = on_angle
+        self.state, self.t, self.speed, self.amp = "idle", 0.0, 0.5, 0.05
+        self.pts = []
+        for i in range(self.N):
+            y = 1 - 2 * (i + 0.5) / self.N
+            r, a = math.sqrt(1 - y * y), i * 2.39996
+            self.pts.append((math.cos(a) * r, y, math.sin(a) * r))
         Clock.schedule_interval(self._tick, 1 / 30)
 
     def _tick(self, dt):
-        self.t += dt
-        self.angle = (self.angle + self.SPEED[self.state] * dt) % 360
-        self.on_angle(int(self.angle))
-        self._draw()
-
-    def _draw(self):
-        pulse = {"listening": 0.10 * math.sin(self.t * 9),
-                 "speaking": 0.07 * math.sin(self.t * 15)}.get(self.state, 0)
-        size = min(self.width, self.height) * 0.25 * (1 + pulse)
-        cx, cy = self.center_x, self.center_y + self.height * 0.08
-        a = math.radians(self.angle)
-        tilt = math.radians(32)
-        points = []
-        for x in (-1, 1):
-            for y in (-1, 1):
-                for z in (-1, 1):
-                    rx = x * math.cos(a) + z * math.sin(a)
-                    rz = z * math.cos(a) - x * math.sin(a)
-                    ry = y * math.cos(tilt) - rz * math.sin(tilt)
-                    depth = y * math.sin(tilt) + rz * math.cos(tilt)
-                    points.append((cx + rx * size, cy + ry * size, depth))
-        back = min(range(8), key=lambda i: points[i][2])
-        active = self.state != "idle" or is_recording()
-        rw, rh = size * 3.8, size * 1.3
-        ring = (cx - rw / 2, cy - size * 1.5 - rh / 2, rw, rh)
-
+        speed, amp = self.MODES[self.state]
+        self.speed += (speed - self.speed) * 0.08
+        self.amp += (amp - self.amp) * 0.08
+        self.t += dt * 0.6 * self.speed
+        t = self.t
+        radius = min(self.width, self.height) * 0.36
+        cx, cy = self.center
+        groups = {}
+        for px, py, pz in self.pts:
+            k = 1 + self.amp * math.sin(py * 6 + t * 6) * math.cos(px * 4 + t * 3)
+            x = px * math.cos(t) + pz * math.sin(t)
+            z = pz * math.cos(t) - px * math.sin(t)
+            key = (py > 0, min(3, int((z + 1) * 2)))
+            groups.setdefault(key, []).extend(
+                (cx + x * radius * k, cy - py * radius * k))
         self.canvas.clear()
         with self.canvas:
-            for i in range(4, 0, -1):  # soft shadow
-                Color(0.08, 0.08, 0.07, 0.035)
-                w, h = size * i * 0.6, size * i * 0.18
-                Ellipse(pos=(cx - w / 2, cy - size * 1.6 - h / 2), size=(w, h))
-            Color(*SLATE[:3], 0.5)
-            Line(ellipse=ring, width=1)
-            Color(*(CLAY if active else SLATE))
-            start = self.angle
-            Line(ellipse=ring + (start, start + (90 if active else 40)), width=dp(2))
-            for i in range(8):
-                for bit in (1, 2, 4):
-                    j = i ^ bit
-                    if j > i:
-                        hidden = back in (i, j)
-                        Color(*SLATE[:3], 0.22 if hidden else 1)
-                        Line(points=points[i][:2] + points[j][:2],
-                             width=1 if hidden else dp(1.3))
+            for (low, depth), points in groups.items():
+                Color(*(CYAN if low else VIOLET)[:3], 0.3 + 0.23 * depth)
+                Point(points=points, pointsize=dp(0.6 + 0.3 * depth))
+            Color(*CYAN[:3], 0.45)
+            for i, tilt in enumerate((0.4, -0.4)):
+                start = t * 2 + i * 3
+                line = []
+                for s in range(33):
+                    a = start + s * 4.2 / 32
+                    x = math.cos(a) * radius * 1.35
+                    y = math.sin(a) * radius * 0.35
+                    line += [cx + x * math.cos(tilt) - y * math.sin(tilt),
+                             cy + x * math.sin(tilt) + y * math.cos(tilt)]
+                Line(points=line, width=1)
 
 
 class BBUI(BoxLayout):
@@ -136,99 +134,124 @@ class BBUI(BoxLayout):
         self.callback = callback
         self._wake_on = False
         self._busy = False
+        self._torch_on = False
         self._idle_event = None
+        self._typing = None
 
-        texture = Texture.create(size=(1, 2), colorfmt="rgba")
-        pixels = bytes(int(v * 255) for c in (IVORY_DARK, IVORY) for v in c)
-        texture.blit_buffer(pixels, colorfmt="rgba", bufferfmt="ubyte")
-        texture.mag_filter = "linear"
-        with self.canvas.before:
-            Color(1, 1, 1, 1)
-            self._bg = Rectangle(texture=texture)
-        self.bind(pos=self._update_bg, size=self._update_bg)
-
-        now = datetime.datetime.now()
-        header = BoxLayout(size_hint_y=None, height=dp(24))
-        self.date_label = text_label(now.strftime("%a  ——  %d %B"), 13)
-        header.add_widget(self.date_label)
-        header.add_widget(text_label(now.strftime("%Y"), 13, halign="right",
-                                     size_hint_x=0.3))
+        header = BoxLayout(size_hint_y=None, height=dp(28))
+        header.add_widget(text_label("BB", 18, INK, bold=True))
+        self.status = text_label("Ready", 13, SOFT, "right")
+        header.add_widget(self.status)
         self.add_widget(header)
 
-        # Tools on the left, cube in the middle
-        stage = BoxLayout(size_hint_y=0.42, spacing=dp(6))
-        tools = BoxLayout(orientation="vertical", size_hint_x=0.34, spacing=dp(4))
-        tools.add_widget(text_label("Tools", 11, MUTED))
-        self.voice_tile = self._tile(tools, "Voice", self.voice_mode)
-        self.wake_tile = self._tile(tools, "Wake", self.toggle_wake)
-        self.record_tile = self._tile(tools, "Record", self.toggle_record)
-        self._tile(tools, "Camera", lambda *a: self.run("take a photo"))
-        self._tile(tools, "Torch", self.toggle_torch)
-        self._torch_on = False
-        stage.add_widget(tools)
+        self.orb = Orb(size_hint_y=0.36)
+        self.add_widget(self.orb)
 
-        middle = BoxLayout(orientation="vertical")
-        self.degrees = text_label("35°", 26, halign="center", size_hint_y=None, height=dp(34))
-        self.status = text_label("Ready", 11, MUTED, "center",
-                                 size_hint_y=None, height=dp(18))
-        self.cube = Cube(lambda a: setattr(self.degrees, "text", "%d°" % a))
-        for widget in (self.cube, self.status, self.degrees):
-            middle.add_widget(widget)
-        stage.add_widget(middle)
-        self.add_widget(stage)
-
-        quick = GridLayout(cols=4, size_hint_y=None, height=dp(54), spacing=dp(6))
-        for name, command in (("Time", "time"), ("Date", "date"),
-                              ("Weather", "weather"), ("Memory", "what do you remember")):
-            self._tile(quick, name, lambda *a, c=command: self.run(c))
-        self.add_widget(quick)
-
-        self.chat = Label(text="Welcome, Boss.", markup=True, color=SLATE,
-                          font_size=sp(14), halign="left", valign="top",
-                          size_hint_y=None)
-        self.chat.bind(texture_size=self._on_chat_texture)
-        self.scroll = ScrollView(do_scroll_x=False, size_hint_y=0.36)
-        self.scroll.bind(width=lambda w, v: setattr(self.chat, "text_size", (v, None)))
-        self.scroll.add_widget(self.chat)
+        self.log = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(10))
+        self.log.bind(minimum_height=self.log.setter("height"))
+        self.hello = text_label("What can I do for you?", 22, INK, "center",
+                                size_hint_y=None, height=dp(48))
+        self.log.add_widget(self.hello)
+        self.scroll = ScrollView(do_scroll_x=False, size_hint_y=0.5)
+        self.scroll.add_widget(self.log)
         self.add_widget(self.scroll)
 
-        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        self.input = TextInput(hint_text="Type a command", multiline=False,
-                               font_size=sp(16), padding=[dp(12), dp(12)],
+        chips = BoxLayout(size_hint=(None, None), height=dp(38), spacing=dp(8))
+        chips.bind(minimum_width=chips.setter("width"))
+        self.wake_tile = self._chip(chips, "Wake", self.toggle_wake)
+        self.record_tile = self._chip(chips, "Record", self.toggle_record)
+        self._chip(chips, "Camera", lambda *a: self.run("take a photo"))
+        self._chip(chips, "Torch", self.toggle_torch)
+        for name, command in (("Time", "time"), ("Date", "date"),
+                              ("Weather", "weather"), ("Memory", "what do you remember")):
+            self._chip(chips, name, lambda *a, c=command: self.run(c))
+        strip = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(38),
+                           bar_width=0)
+        strip.add_widget(chips)
+        self.add_widget(strip)
+
+        bar = BoxLayout(size_hint_y=None, height=dp(56), padding=dp(6), spacing=dp(6))
+        panel(bar)
+        self.input = TextInput(hint_text="Ask anything", multiline=False,
+                               font_size=sp(16), padding=[dp(12), dp(11)],
                                background_normal="", background_active="",
-                               background_color=(1, 1, 1, 1),
-                               foreground_color=SLATE, cursor_color=CLAY,
-                               hint_text_color=MUTED)
+                               background_color=(0, 0, 0, 0),
+                               foreground_color=INK, cursor_color=CYAN,
+                               hint_text_color=SOFT)
         self.input.bind(on_text_validate=self.send)
-        row.add_widget(self.input)
-        send = self._tile(row, "Send", self.send)
-        send.size_hint_x = None
-        send.width = dp(72)
-        self.add_widget(row)
+        bar.add_widget(self.input)
+        self.voice_tile = self._chip(bar, "Voice", self.voice_mode)
+        self._chip(bar, "Send", self.send)
+        self.add_widget(bar)
 
         register_notifier(self._on_async_notify)
 
-    def _tile(self, parent, text, action):
-        tile = Tile(text=text)
-        tile.bind(on_release=action)
-        parent.add_widget(tile)
-        return tile
+    def _chip(self, parent, text, action):
+        chip = Pill(text=text, size_hint_x=None, width=dp(74))
+        chip.bind(on_release=action)
+        parent.add_widget(chip)
+        return chip
 
-    def _update_bg(self, *args):
-        self._bg.pos, self._bg.size = self.pos, self.size
+    def _say(self, who, text, typed=False):
+        clean = EMOJI.sub("", str(text)).strip()
+        if self.hello.parent:
+            self.log.remove_widget(self.hello)
+        if self._typing:  # finish the previous reply first
+            self._typing()
+        mine = who != "BB"
+        label = Label(font_size=sp(14), color=BG if mine else INK,
+                      size_hint=(None, None), padding=(dp(14), dp(10)),
+                      halign="left", valign="top")
+        panel(label, VIOLET if mine else GLASS, LINE, dp(18))
+        row = AnchorLayout(anchor_x="right" if mine else "left", size_hint_y=None)
 
-    def _on_chat_texture(self, *args):
-        self.chat.height = self.chat.texture_size[1]
-        Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0)
+        def fit(*args):
+            limit = max(dp(120), self.scroll.width * 0.85)
+            shown, label.text, label.text_size = label.text, clean, (None, None)
+            label.texture_update()
+            if label.texture_size[0] > limit:
+                label.text_size = (limit, None)
+                label.texture_update()
+            label.size = label.texture_size
+            row.height = label.height
+            label.text = shown
+            label.text_size = label.size  # keeps typing left-aligned
 
-    def _say(self, who, text, color="141413"):
-        clean = escape_markup(EMOJI.sub("", str(text)).strip())
-        self.chat.text += "\n\n[color=%s][b]%s[/b][/color]  %s" % (color, who, clean)
+        label.text = clean
+        fit()
+        row.bind(width=fit)
+        row.add_widget(label)
+        self.log.add_widget(row)
+        if typed:
+            self._type(label, clean)
+        Clock.schedule_once(self._to_bottom, 0.05)
+
+    def _type(self, label, text):
+        shown = [0]
+
+        def done():
+            event.cancel()
+            label.text = text
+            self._typing = None
+
+        def step(dt):
+            shown[0] += 3
+            label.text = text[:shown[0]]
+            if shown[0] >= len(text):
+                done()
+
+        label.text = ""
+        event = Clock.schedule_interval(step, 1 / 30)
+        self._typing = done
+
+    def _to_bottom(self, *args):
+        if self.log.height > self.scroll.height:
+            self.scroll.scroll_y = 0
 
     def _set_state(self, state, label):
         if self._idle_event:
             self._idle_event.cancel()
-        self.cube.state = state
+        self.orb.state = state
         self.status.text = label
         self.voice_tile.select(state == "listening" and not self._wake_on)
 
@@ -241,7 +264,7 @@ class BBUI(BoxLayout):
         if not command or self._busy:
             return
         self._busy = True
-        self._say(who, SECRET.sub(r"\1••••", command), "73706A")
+        self._say(who, SECRET.sub(r"\1••••", command))
         self._set_state("thinking", "Thinking")
         # short delay so the thinking state is drawn before the work starts
         Clock.schedule_once(lambda dt: self._finish(command), 0.4)
@@ -252,12 +275,12 @@ class BBUI(BoxLayout):
         except Exception:
             reply = "ERROR:\n" + traceback.format_exc()
         self._busy = False
-        self._say("BB", reply, "D97757")
+        self._say("BB", reply, typed=True)
         seconds = 0.5
         if get_setting("voice_enabled"):
             problem = speak(reply)
             if problem:
-                self._say("BB", problem, "73706A")
+                self._say("BB", problem)
             else:
                 seconds = min(8, max(1.5, len(str(reply)) / 14))
         self._set_state("speaking", "Speaking")
@@ -287,20 +310,20 @@ class BBUI(BoxLayout):
         def update(dt):
             self._rest()
             if error:
-                self._say("BB", error, "73706A")
+                self._say("BB", error)
             elif text:
-                self.run(text, "You (voice)")
+                self.run(text, "You")
         Clock.schedule_once(update, 0)
 
     def toggle_wake(self, *args):
         self._wake_on = not self._wake_on
         self.wake_tile.select(self._wake_on)
         if self._wake_on:
-            self._say("BB", "Wake mode on. Say 'Hey BB' any time.", "D97757")
+            self._say("BB", "Wake mode on. Say 'Hey BB' any time.")
             start_always_listening(self._on_wake_command, self._on_wake_state)
         else:
             stop_always_listening()
-            self._say("BB", "Wake mode off.", "D97757")
+            self._say("BB", "Wake mode off.")
         self._rest()
 
     def _on_wake_state(self, state):
@@ -310,10 +333,10 @@ class BBUI(BoxLayout):
         Clock.schedule_once(update, 0)
 
     def _on_wake_command(self, command):
-        Clock.schedule_once(lambda dt: self.run(command, "You (voice)"), 0)
+        Clock.schedule_once(lambda dt: self.run(command, "You"), 0)
 
     def _on_async_notify(self, msg):
         def update(dt):
-            self._say("BB", msg, "D97757")
+            self._say("BB", msg)
             self._rest()
         Clock.schedule_once(update, 0)
