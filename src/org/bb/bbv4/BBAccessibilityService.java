@@ -143,4 +143,47 @@ public class BBAccessibilityService extends AccessibilityService {
 
         return dispatchGesture(gesture, null, null);
     }
-              }
+
+    private static volatile String captureState = "idle";
+
+    public static String getCaptureState() {
+        return captureState;
+    }
+
+    /** Saves a JPEG of the screen (Android 11+). Poll getCaptureState(). */
+    public void captureScreen(final String path) {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            captureState = "needs Android 11 or newer";
+            return;
+        }
+        captureState = "busy";
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(),
+                new TakeScreenshotCallback() {
+            @Override
+            public void onSuccess(ScreenshotResult shot) {
+                try {
+                    android.hardware.HardwareBuffer buffer = shot.getHardwareBuffer();
+                    android.graphics.Bitmap image = android.graphics.Bitmap
+                            .wrapHardwareBuffer(buffer, shot.getColorSpace())
+                            .copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                    buffer.close();
+                    float scale = Math.min(1f, 1280f / Math.max(image.getWidth(), image.getHeight()));
+                    image = android.graphics.Bitmap.createScaledBitmap(image,
+                            Math.round(image.getWidth() * scale),
+                            Math.round(image.getHeight() * scale), true);
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(path);
+                    image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
+                    out.close();
+                    captureState = "ok";
+                } catch (Exception e) {
+                    captureState = e.toString();
+                }
+            }
+
+            @Override
+            public void onFailure(int code) {
+                captureState = "error " + code;
+            }
+        });
+    }
+}
