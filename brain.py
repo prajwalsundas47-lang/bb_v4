@@ -1,4 +1,7 @@
 import subprocess
+import threading
+
+import providers
 
 from nlp import get_intent
 from commands import execute
@@ -39,8 +42,9 @@ def process(text):
     reply = execute(intent, text)
 
     if reply == "Sorry Boss, I didn't understand.":
-        if get_setting("anthropic_api_key"):
-            return think(text)
-        return ask_study_question(text)
+        if not providers.active():
+            return think(text)  # explains how to add a key
+        threading.Thread(target=lambda: notify(think(text)), daemon=True).start()
+        return "Let me think..."
 
     return reply
