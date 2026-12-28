@@ -22,9 +22,6 @@ def execute(intent, text):
     elif intent == "start_recording":
         if is_recording():
             return "Already recording, Boss."
-        if not has_overlay_permission():
-            request_overlay_permission()
-            return "Please grant the overlay permission, then say start recording again."
         from bb_notify import notify
         start_recording(
             on_error=lambda msg: notify(msg),
