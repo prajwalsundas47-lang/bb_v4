@@ -1,3 +1,5 @@
+import subprocess
+
 from nlp import get_intent
 from commands import execute
 from ai import think
@@ -14,7 +16,22 @@ def ask_study_question(question):
     return "Let me think..."
 
 
+def crash_log():
+    """BB's own recent Android errors, including ones from before a crash."""
+    try:
+        out = subprocess.run(
+            ["logcat", "-d", "-b", "main", "-b", "crash", "-t", "1000",
+             "AndroidRuntime:E", "DEBUG:F", "libc:F", "python:I", "*:S"],
+            capture_output=True, text=True, errors="replace", timeout=10).stdout
+    except Exception as e:
+        return f"Could not read the log: {e}"
+    return out[-3000:] or "No errors found in the log."
+
+
 def process(text):
+    if text.lower().strip() == "crash log":
+        return crash_log()
+
     if text.lower().startswith("ask "):
         return ask_study_question(text[4:].strip())
 
