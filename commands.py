@@ -1,4 +1,6 @@
 import datetime
+import re
+from providers import setting_name
 from screen_recorder_control import start_recording, stop_recording, is_recording, has_overlay_permission, request_overlay_permission
 from memory import remember, recall, recall_all, forget
 from app_launcher import open_app
@@ -99,19 +101,24 @@ def execute(intent, text):
             return "Example: brightness 70"
 
     elif intent == "set_setting":
-        # Example: set theme to light
-        body = text.replace("set", "", 1).strip()
+        # Example: set groq api to KEY
+        parts = re.split(r"\s+to\s+", text.strip()[3:].strip(), maxsplit=1, flags=re.I)
 
-        if " to " in body:
-            key, value = body.split(" to ", 1)
-            set_setting(key.strip(), value.strip())
-            return f"🛠️ Setting '{key.strip()}' updated to '{value.strip()}'."
+        if len(parts) == 2:
+            key, value = setting_name(parts[0]), parts[1].strip()
+            set_setting(key, value)
+            if key.endswith(("_key", "_token")):
+                return f"Saved {key}. Tap Model to choose a model."
+            return f"Setting '{key}' updated to '{value}'."
 
-        return "Example: set theme to dark"
+        return "Example: set groq api to YOUR_KEY"
 
     elif intent == "get_setting":
         key = text.replace("get setting", "", 1).strip()
+        key = setting_name(key)
         value = get_setting(key)
+        if value and key.endswith(("_key", "_token")):
+            return f"{key} is saved."
 
         if value is not None:
             return f"{key} = {value}"
