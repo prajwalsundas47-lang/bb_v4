@@ -5,8 +5,7 @@ package.domain = org.bb
 android.add_src = java
 source.dir = .
 source.include_exts = py,png,jpg,json,xml
-services= 
-Recordingservice:service.py:foreground:foregroundServiceType=mediaProjection
+services= Recordingservice:service.py:foreground:foregroundServiceType=mediaProjection
 version = 4.0
 
 requirements = python3==3.11.9,hostpython3==3.11.9,kivy==2.3.1,pyjnius,certifi,sympy,android
