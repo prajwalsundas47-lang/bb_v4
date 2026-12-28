@@ -12,6 +12,14 @@ def get_intent(text):
     text = text.lower().strip()
     words = text.split()
 
+    # BB Vision: before greetings, so "hey, what's on my screen" works
+    if any(p in text for p in (
+            "what am i looking at", "on my screen", "on the screen",
+            "on screen", "this screen", "my screenshot", "this screenshot",
+            "read screen", "read the screen", "explain screen",
+            "screen ma k")) and "record" not in text:
+        return "vision"
+
     # Greetings (whole-word match only, so "think"/"this" don't false-trigger)
     if any(word in ("hi", "hello", "hey") for word in words):
         return "greeting"
