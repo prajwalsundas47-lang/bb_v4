@@ -1,151 +1,216 @@
-package org.bb.bbv4;
+"""
+Screen recording for BB V4.
 
-import android.hardware.display.VirtualDisplay;
-import android.media.*;
-import android.media.projection.MediaProjection;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.Surface;
-import java.nio.ByteBuffer;
+BB records in its own process using SystemRecorder.java. The background
+service only keeps the "recording" notification alive, which Android
+requires before screen capture is allowed.
+"""
+import os
+import traceback
+from datetime import datetime
 
-/** Records the screen plus system (playback) sound into one MP4. */
-public class SystemRecorder {
-    private MediaProjection projection;
-    private VirtualDisplay display;
-    private MediaCodec video, audio;
-    private AudioRecord record;
-    private MediaMuxer muxer;
-    private Thread videoThread, audioThread;
-    private volatile boolean running;
-    private boolean muxing;
-    private int tracks;
+from jnius import autoclass
+from kivy.clock import Clock
 
-    public void start(MediaProjection p, int w, int h, int fps, int bitrate,
-                      int dpi, String path) throws Exception {
-        projection = p;
-        projection.registerCallback(new MediaProjection.Callback() {},
-                new Handler(Looper.getMainLooper()));
+from recording_settings import RecordingSettings
+import notification_helper as notif
 
-        MediaFormat vf = MediaFormat.createVideoFormat("video/avc", w, h);
-        vf.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        vf.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-        vf.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        video = MediaCodec.createEncoderByType("video/avc");
-        video.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        Surface surface = video.createInputSurface();
+PythonActivity = autoclass('org.kivy.android.PythonActivity')
+Intent = autoclass('android.content.Intent')
+Context = autoclass('android.content.Context')
+VERSION = autoclass('android.os.Build$VERSION')
 
-        MediaFormat af = MediaFormat.createAudioFormat("audio/mp4a-latm", 44100, 2);
-        af.setInteger(MediaFormat.KEY_AAC_PROFILE,
-                MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-        af.setInteger(MediaFormat.KEY_BIT_RATE, 128000);
-        af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
-        audio = MediaCodec.createEncoderByType("audio/mp4a-latm");
-        audio.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+MEDIA_PROJECTION_REQUEST_CODE = 4200
+SERVICE_CLASS_NAME = "org.bb.bbv4.ServiceRecordingservice"
+_is_recording = [False]
+_busy = [False]
+_recorder = [None]
+_path = [None]
+_on_error = [None]
+_stop_receiver = [None]
 
-        AudioPlaybackCaptureConfiguration config =
-                new AudioPlaybackCaptureConfiguration.Builder(projection)
-                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                        .build();
-        int min = AudioRecord.getMinBufferSize(44100,
-                AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        record = new AudioRecord.Builder()
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(44100)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                        .build())
-                .setBufferSizeInBytes(Math.max(min * 4, 32768))
-                .setAudioPlaybackCaptureConfig(config)
-                .build();
 
-        muxer = new MediaMuxer(path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-        video.start();
-        audio.start();
-        record.startRecording();
-        running = true;
-        display = projection.createVirtualDisplay("BBV4ScreenCapture", w, h, dpi,
-                16, surface, null, null);
+def _say(message):
+    if _on_error[0]:
+        _on_error[0](message)
 
-        videoThread = new Thread(new Runnable() { public void run() { videoLoop(); } });
-        audioThread = new Thread(new Runnable() { public void run() { audioLoop(); } });
-        videoThread.start();
-        audioThread.start();
-    }
 
-    private synchronized int addTrack(MediaFormat format) {
-        int index = muxer.addTrack(format);
-        if (++tracks == 2) {
-            muxer.start();
-            muxing = true;
-            notifyAll();
-        }
-        return index;
-    }
+def is_recording():
+    return _is_recording[0]
 
-    private synchronized void write(int track, ByteBuffer data,
-                                    MediaCodec.BufferInfo info) {
-        while (!muxing && running) {
-            try { wait(100); } catch (InterruptedException e) { return; }
-        }
-        boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
-        if (muxing && !config && info.size > 0) {
-            muxer.writeSampleData(track, data, info);
-        }
-    }
 
-    private int drain(MediaCodec codec, int track, long timeoutUs) {
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        while (true) {
-            int i = codec.dequeueOutputBuffer(info, timeoutUs);
-            if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                track = addTrack(codec.getOutputFormat());
-            } else if (i >= 0) {
-                if (track >= 0) write(track, codec.getOutputBuffer(i), info);
-                codec.releaseOutputBuffer(i, false);
-                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return track;
-            } else {
-                return track;
-            }
-        }
-    }
+def start_recording(on_error=None, on_success=None):
+    from android import activity as android_activity
+    from android.permissions import check_permission, request_permissions, Permission
 
-    private void videoLoop() {
-        int track = -1;
-        while (running) track = drain(video, track, 10000);
-        video.signalEndOfInputStream();
-        drain(video, track, 100000);
-    }
+    _on_error[0] = on_error
+    if _is_recording[0] or _busy[0]:
+        _say("Already recording or starting.")
+        return
+    if not check_permission(Permission.RECORD_AUDIO):
+        request_permissions([Permission.RECORD_AUDIO])
+        _say("Allow the microphone permission, then start recording again.")
+        return
 
-    private void audioLoop() {
-        int track = -1;
-        while (running) {
-            int i = audio.dequeueInputBuffer(10000);
-            if (i >= 0) {
-                ByteBuffer in = audio.getInputBuffer(i);
-                int n = record.read(in, Math.min(in.capacity(), 4096));
-                audio.queueInputBuffer(i, 0, Math.max(n, 0),
-                        System.nanoTime() / 1000, 0);
-            }
-            track = drain(audio, track, 0);
-        }
-    }
+    def handler(request_code, result_code, data):
+        if request_code != MEDIA_PROJECTION_REQUEST_CODE:
+            return
+        android_activity.unbind(on_activity_result=handler)
+        if result_code != -1 or data is None:
+            _busy[0] = False
+            _say("Screen recording permission was denied.")
+            return
+        try:
+            activity = PythonActivity.mActivity
+            autoclass(SERVICE_CLASS_NAME).start(activity, "")
+        except Exception as e:
+            _busy[0] = False
+            _say(f"Recording service failed: {e}")
+            return
+        Clock.schedule_once(
+            lambda dt: _begin(result_code, data, on_success, 1), 1)
 
-    public void stop() {
-        running = false;
-        try {
-            if (videoThread != null) videoThread.join(2000);
-            if (audioThread != null) audioThread.join(2000);
-        } catch (InterruptedException ignored) {}
-        try { if (display != null) display.release(); } catch (Exception ignored) {}
-        try { record.stop(); record.release(); } catch (Exception ignored) {}
-        try { video.stop(); video.release(); } catch (Exception ignored) {}
-        try { audio.stop(); audio.release(); } catch (Exception ignored) {}
-        try { if (muxing) muxer.stop(); muxer.release(); } catch (Exception ignored) {}
-        try { projection.stop(); } catch (Exception ignored) {}
-        muxing = false;
-    }
-}
+    android_activity.bind(on_activity_result=handler)
+    try:
+        activity = PythonActivity.mActivity
+        manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+        _busy[0] = True
+        activity.startActivityForResult(
+            manager.createScreenCaptureIntent(), MEDIA_PROJECTION_REQUEST_CODE)
+    except Exception as e:
+        _busy[0] = False
+        android_activity.unbind(on_activity_result=handler)
+        _say(f"Could not ask for screen capture: {e}")
+
+
+def _begin(result_code, data, on_success, attempt):
+    """Try to start; the service can take a few seconds to be ready."""
+    recorder = None
+    try:
+        activity = PythonActivity.mActivity
+        manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+        projection = manager.getMediaProjection(result_code, data)
+        settings = RecordingSettings()
+        Environment = autoclass('android.os.Environment')
+        movies = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_MOVIES).getAbsolutePath()
+        folder = os.path.join(movies, "BBV4")
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        _path[0] = os.path.join(folder, f"BB_recording_{stamp}.mp4")
+        density = activity.getResources().getDisplayMetrics().densityDpi
+        recorder = autoclass('org.bb.bbv4.SystemRecorder')()
+        recorder.start(projection, int(settings.width), int(settings.height),
+                       int(settings.fps), int(settings.bitrate),
+                       density, _path[0])
+    except Exception as e:
+        traceback.print_exc()
+        if recorder:
+            try:
+                recorder.stop()
+            except Exception:
+                traceback.print_exc()
+        if "foreground service" in str(e).lower() and attempt < 15:
+            Clock.schedule_once(
+                lambda dt: _begin(result_code, data, on_success, attempt + 1), 1)
+            return
+        _busy[0] = False
+        _stop_service()
+        _say(f"Recording failed: {e}")
+        return
+    _recorder[0] = recorder
+    _is_recording[0] = True
+    _busy[0] = False
+    try:
+        _listen_for_stop()
+        if has_overlay_permission():
+            start_floating_control()
+    except Exception:
+        traceback.print_exc()
+    if on_success:
+        on_success("Recording started.")
+
+
+def _listen_for_stop():
+    """The floating STOP button sends this broadcast."""
+    if _stop_receiver[0]:
+        return
+    from android.broadcast import BroadcastReceiver
+
+    def on_stop(context, intent):
+        # no Clock here: Kivy pauses it while BB is in the background
+        if _is_recording[0]:
+            stop_recording()
+
+    receiver = BroadcastReceiver(on_stop, actions=[notif.ACTION_STOP])
+    receiver.start()
+    _stop_receiver[0] = receiver
+
+
+def _stop_service():
+    try:
+        autoclass(SERVICE_CLASS_NAME).stop(PythonActivity.mActivity)
+    except Exception as e:
+        _say(f"Could not stop recording service: {e}")
+
+
+def stop_recording():
+    activity = PythonActivity.mActivity
+    recorder, _recorder[0] = _recorder[0], None
+    _is_recording[0] = False
+    if recorder:
+        try:
+            recorder.stop()
+            if not os.path.exists(_path[0]) or os.path.getsize(_path[0]) == 0:
+                _say("Recording failed: the video file is empty.")
+            else:
+                scanner = autoclass('android.media.MediaScannerConnection')
+                scanner.scanFile(activity, [_path[0]], None, None)
+                _say(f"Saved to {_path[0]}")
+        except Exception as e:
+            _say(f"Error while saving: {e}")
+    _stop_service()
+    try:
+        stop_floating_control()
+    except Exception:
+        traceback.print_exc()
+
+
+def start_floating_control():
+    activity = PythonActivity.mActivity
+    FloatingService = autoclass('org.bb.bbv4.FloatingControlService')
+    activity.startService(Intent(activity, FloatingService))
+
+
+def stop_floating_control():
+    activity = PythonActivity.mActivity
+    FloatingService = autoclass('org.bb.bbv4.FloatingControlService')
+    activity.stopService(Intent(activity, FloatingService))
+
+
+def ensure_recording_permissions():
+    from android.permissions import check_permission, request_permissions, Permission
+    if not check_permission(Permission.RECORD_AUDIO):
+        request_permissions([Permission.RECORD_AUDIO])
+        return False
+    return True
+
+
+def has_overlay_permission():
+    Settings = autoclass('android.provider.Settings')
+    if VERSION.SDK_INT >= 23:
+        return bool(Settings.canDrawOverlays(PythonActivity.mActivity))
+    return True
+
+
+def request_overlay_permission():
+    Settings = autoclass('android.provider.Settings')
+    Uri = autoclass('android.net.Uri')
+    activity = PythonActivity.mActivity
+    activity.startActivity(Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:" + activity.getPackageName())))
+
+
+def request_projection():
+    start_recording()
