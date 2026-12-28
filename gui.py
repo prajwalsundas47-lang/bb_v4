@@ -1,10 +1,12 @@
 import datetime
 import math
 import re
+import threading
 import traceback
 
 from kivy.clock import Clock
 from kivy.core.window import Window
+from kivy.core.clipboard import Clipboard
 from kivy.graphics import Color, Line, Point, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
@@ -53,7 +55,7 @@ def panel(widget, fill=GLASS, line=LINE, radius=None):
     return color
 
 
-def text_label(text="", size=12, color=SOFT, halign="left", **kw):
+def text_label(text="", size=12, color=SLATE, halign="left", **kw):
     label = Label(text=text, font_size=sp(size), color=color, halign=halign,
                   valign="middle", **kw)
     label.bind(size=lambda w, s: setattr(w, "text_size", s))
@@ -137,6 +139,7 @@ class BBUI(BoxLayout):
         self._torch_on = False
         self._idle_event = None
         self._typing = None
+        self.attachment = None
 
         header = BoxLayout(size_hint_y=None, height=dp(28))
         header.add_widget(text_label("BB", 18, INK, bold=True))
@@ -179,6 +182,8 @@ class BBUI(BoxLayout):
                                foreground_color=INK, cursor_color=CYAN,
                                hint_text_color=SOFT)
         self.input.bind(on_text_validate=self.send)
+        plus = self._chip(bar, "+", self.attach)
+        plus.width = dp(44)
         bar.add_widget(self.input)
         self.voice_tile = self._chip(bar, "Voice", self.voice_mode)
         self._chip(bar, "Send", self.send)
@@ -220,6 +225,12 @@ class BBUI(BoxLayout):
         label.text = clean
         fit()
         row.bind(width=fit)
+
+        def hold(widget, touch):
+            if widget.collide_point(*touch.pos):
+                Clock.schedule_once(lambda dt: self._copy(touch, clean), 0.6)
+
+        label.bind(on_touch_down=hold)
         row.add_widget(label)
         self.log.add_widget(row)
         if typed:
@@ -286,9 +297,49 @@ class BBUI(BoxLayout):
         self._set_state("speaking", "Speaking")
         self._idle_event = Clock.schedule_once(self._rest, seconds)
 
+    def _copy(self, touch, text):
+        moved = abs(touch.x - touch.ox) + abs(touch.y - touch.oy)
+        if touch.time_end == -1 and moved < dp(20):  # finger still held
+            Clipboard.copy(text)
+            self.status.text = "Copied"
+
+    def attach(self, *args):
+        from attach import pick
+
+        def done(file, message):
+            def show(dt):
+                self.attachment = file
+                self._say("BB", message)
+            Clock.schedule_once(show, 0)
+
+        pick(done)
+
+    def _send_file(self, question):
+        from attach import ask
+        file, self.attachment = self.attachment, None
+        self._busy = True
+        self._say("You", question)
+        self._set_state("thinking", "Thinking")
+
+        def show(reply):
+            self._busy = False
+            self._say("BB", reply, typed=True)
+            self._rest()
+            if get_setting("voice_enabled"):
+                speak(reply)
+
+        def work():
+            reply = ask(file, question)
+            Clock.schedule_once(lambda dt: show(reply), 0)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def send(self, *args):
         text = self.input.text.strip()
-        if text and not self._busy:
+        if self.attachment and not self._busy:
+            self.input.text = ""
+            self._send_file(text or "Describe this file.")
+        elif text and not self._busy:
             self.input.text = ""
             self.run(text)
 
