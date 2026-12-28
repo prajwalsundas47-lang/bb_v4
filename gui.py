@@ -13,11 +13,13 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.label import Label
+from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup
 
+import providers
 from bb_notify import register as register_notifier
 from screen_recorder_control import is_recording
 from settings import get_setting
@@ -35,7 +37,7 @@ Window.clearcolor = BG
 Window.softinput_mode = "below_target"
 
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2300-\u27BF\u2B00-\u2BFF\uFE0F]+")
-SECRET = re.compile(r"(?i)^(set \S*(?:key|token) to ).+")
+SECRET = re.compile(r"(?i)^(set .*?(?:key|token|api) to ).+")
 
 
 def panel(widget, fill=GLASS, line=LINE, radius=None):
@@ -161,6 +163,7 @@ class BBUI(BoxLayout):
 
         chips = BoxLayout(size_hint=(None, None), height=dp(38), spacing=dp(8))
         chips.bind(minimum_width=chips.setter("width"))
+        self._chip(chips, "Model", self.pick_model)
         self.wake_tile = self._chip(chips, "Wake", self.toggle_wake)
         self.record_tile = self._chip(chips, "Record", self.toggle_record)
         self._chip(chips, "Camera", lambda *a: self.run("take a photo"))
@@ -302,6 +305,73 @@ class BBUI(BoxLayout):
         if touch.time_end == -1 and moved < dp(20):  # finger still held
             Clipboard.copy(text)
             self.status.text = "Copied"
+
+    def pick_model(self, *args):
+        """Popup: tap a company, then tap one of its models."""
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(8))
+        search = TextInput(hint_text="Search models", multiline=False,
+                           size_hint_y=None, height=dp(42))
+        rows = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
+        rows.bind(minimum_height=rows.setter("height"))
+        scroll = ScrollView(do_scroll_x=False)
+        scroll.add_widget(rows)
+        box.add_widget(search)
+        box.add_widget(scroll)
+        current = providers.active()
+        popup = Popup(title="Using: " + (" / ".join(current) if current else "nothing"),
+                      content=box, size_hint=(0.94, 0.85))
+        found = {"name": None, "models": []}
+
+        def row(text, action):
+            pill = Pill(text=text, size_hint_y=None, height=dp(44),
+                        shorten=True, halign="center")
+            pill.bind(width=lambda w, v: setattr(w, "text_size", (v - dp(16), None)))
+            pill.bind(on_release=action)
+            rows.add_widget(pill)
+
+        def choose(model):
+            providers.select(found["name"], model)
+            popup.dismiss()
+            self._say("BB", f"Now using {found['name']}: {model}")
+
+        def show_models(*a):
+            if not found["name"]:
+                return
+            rows.clear_widgets()
+            word = search.text.strip().lower()
+            matches = [m for m in found["models"] if word in m.lower()]
+            for model in matches[:60]:
+                row(model, lambda w, m=model: choose(m))
+            if not matches:
+                row("No match", lambda w: None)
+
+        def load(name):
+            rows.clear_widgets()
+            row("Loading...", lambda w: None)
+
+            def work():
+                try:
+                    models, error = providers.list_models(name), None
+                except Exception as e:
+                    models, error = [], str(e)
+
+                def show(dt):
+                    found.update(name=name, models=models)
+                    show_models()
+                    if error:
+                        rows.clear_widgets()
+                        row(f"Failed: {error}", lambda w: popup.dismiss())
+                Clock.schedule_once(show, 0)
+
+            threading.Thread(target=work, daemon=True).start()
+
+        search.bind(text=show_models)
+        names = [n for n in providers.PROVIDERS if providers.has_key(n)]
+        for name in names:
+            row(name.title(), lambda w, n=name: load(n))
+        if not names:
+            row("No keys yet. Type: set groq api to YOUR_KEY", lambda w: popup.dismiss())
+        popup.open()
 
     def attach(self, *args):
         from attach import pick
