@@ -96,11 +96,13 @@ def execute(intent, text):
 
     elif intent == "set_setting":
         # Example: set theme to light
-        body = text.replace("set", "", 1).strip()
+        body = text.strip()[3:].strip()
 
         if " to " in body:
             key, value = body.split(" to ", 1)
             set_setting(key.strip(), value.strip())
+            if "key" in key:
+                return f"Setting '{key.strip()}' saved."
             return f"🛠️ Setting '{key.strip()}' updated to '{value.strip()}'."
 
         return "Example: set theme to dark"
