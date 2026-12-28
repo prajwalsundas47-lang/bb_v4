@@ -97,7 +97,7 @@ def _start_service(result_code, projection_data, settings):
     service_intent.putExtra("fps", settings.fps)
     service_intent.putExtra("bitrate", settings.bitrate)
     service_intent.putExtra("mime", settings.mime)
-    service_intent.putExtra("audio_mode", settings.audio_mode)
+    service_intent.putExtra("audio_mode", "mic")
 
     if VERSION.SDK_INT >= 26:
         activity.startForegroundService(service_intent)
