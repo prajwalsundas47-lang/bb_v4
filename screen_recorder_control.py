@@ -146,3 +146,11 @@ def stop_recording():
 
     _is_recording[0] = False
     stop_floating_control()
+recorder.setAudioSource(1)   # NEW: microphone
+recorder.setVideoSource(2)   # already there
+recorder.setOutputFormat(2)  # already there (MP4)
+recorder.setAudioEncoder(3)  # NEW: AAC
+recorder.setAudioEncodingBitRate(128000)  # NEW
+recorder.setAudioSamplingRate(44100)      # NEW
+recorder.setVideoEncoder(2)  # already there
+# ...the rest, then recorder.prepare()
