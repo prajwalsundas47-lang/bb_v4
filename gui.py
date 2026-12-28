@@ -53,7 +53,7 @@ def panel(widget, fill=GLASS, line=LINE, radius=None):
     return color
 
 
-def text_label(text="", size=12, color=SLATE, halign="left", **kw):
+def text_label(text="", size=12, color=SOFT, halign="left", **kw):
     label = Label(text=text, font_size=sp(size), color=color, halign=halign,
                   valign="middle", **kw)
     label.bind(size=lambda w, s: setattr(w, "text_size", s))
