@@ -18,10 +18,6 @@ def after_apk_build(toolchain: ToolchainCL):
             android:resource="@xml/accessibility_service_config" />
     </service>
     <service
-        android:name="org.bb.bbv4.ServiceRecordingService"
-        android:foregroundServiceType="mediaProjection"
-        android:exported="false" />
-    <service
         android:name="org.bb.bbv4.FloatingControlService"
         android:exported="false" />
 '''
