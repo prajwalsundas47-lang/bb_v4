@@ -42,9 +42,9 @@ public class FloatingControlService extends Service {
         stopBtn.setTextColor(0xFFFF4444);
         stopBtn.setTextSize(16);
         stopBtn.setOnClickListener(v -> {
-            Intent stopIntent = new Intent(this, ServiceRecordingService.class);
-            stopIntent.setAction(ServiceRecordingService.ACTION_STOP);
-            startService(stopIntent);
+            Intent stopIntent = new Intent("org.bb.bbv4.ACTION_STOP_RECORDING");
+            stopIntent.setPackage(getPackageName());
+            sendBroadcast(stopIntent);
             stopSelf();
         });
         floatingView.addView(stopBtn);
