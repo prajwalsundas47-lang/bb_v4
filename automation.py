@@ -271,6 +271,10 @@ def handle(text, notify):
         return _now(t, notify)
     if low.startswith("remind me "):
         return _remind(t)
+    m = re.match(r"(?i)(?:make|set|create|add)(?: me)?(?: an?)? (?:reminder|timer)\b\s*(.*)", t)
+    if m:
+        rest = re.sub(r"(?i)\b(?:for|after) (?=\d+ (?:min|hour))", "in ", m[1])
+        return _remind("remind me " + rest)
     if low in ("daily briefing", "my briefing", "my day", "what should i finish today"):
         return briefing()
     if low in ("record memo", "stop memo", "play memo", "my memos"):

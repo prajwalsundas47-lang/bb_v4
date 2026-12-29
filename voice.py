@@ -348,7 +348,7 @@ def speak(text):
 
     if not _tts_ready or _tts_engine is None:
         _pending_speech.append(text)
-        return "🔇 Voice engine still starting — it'll speak the next reply."
+        return None  # queued; spoken as soon as the engine is ready
 
     try:
         _tts_engine.speak(text, 0, HashMap())

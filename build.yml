@@ -1,0 +1,51 @@
+name: Build BB V4 APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y git zip unzip openjdk-17-jdk python3-pip \
+            autoconf libtool pkg-config zlib1g-dev libncurses-dev \
+            cmake libffi-dev libssl-dev automake ant
+
+      - name: Install Buildozer
+        run: |
+          pip3 install --upgrade buildozer==1.6.0 cython==0.29.36
+
+      - name: Skip preview build-tools
+        run: |
+          FILE=$(python3 -c "import buildozer.targets.android as a; print(a.__file__)")
+          printf '\n_orig = TargetAndroid._android_list_build_tools_versions\nTargetAndroid._android_list_build_tools_versions = lambda self: [v for v in _orig(self) if "rc" not in str(v)]\n' >> "$FILE"
+
+      - name: Use Java 17
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+
+      - name: Build APK with Buildozer
+        run: |
+          yes | buildozer android debug
+
+      - name: Dump generated AndroidManifest.xml on failure
+        if: failure()
+        run: cat .buildozer/android/platform/build-arm64-v8a/dists/bbv4/src/main/AndroidManifest.xml
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bb-v4-apk
+          path: bin/*.apk
