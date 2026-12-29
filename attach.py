@@ -41,6 +41,14 @@ def _result(request, result, intent):
         resolver = current.getContentResolver()
         uri = intent.getData()
         mime = resolver.getType(uri) or "application/octet-stream"
+        name = "File"
+        try:
+            cursor = resolver.query(uri, None, None, None, None)
+            if cursor.moveToFirst():
+                name = cursor.getString(cursor.getColumnIndex("_display_name")) or name
+            cursor.close()
+        except Exception:
+            pass
         fd = resolver.openFileDescriptor(uri, "r").detachFd()
         with os.fdopen(fd, "rb") as f:
             data = f.read(LIMIT + 1)
@@ -51,7 +59,7 @@ def _result(request, result, intent):
         elif not (is_text or media):
             _done[0](None, f"I can't read this type yet: {mime}")
         else:
-            _done[0]((mime, data, is_text),
+            _done[0]((mime, data, is_text, name),
                      f"File attached ({mime}). Type your question and press Send.")
     except Exception as e:
         _done[0](None, f"Couldn't open the file: {e}")
@@ -61,7 +69,7 @@ def ask(file, question):
     key = get_setting("gemini_api_key")
     if not key:
         return "First type: set gemini_api_key to YOUR_KEY"
-    mime, data, is_text = file
+    mime, data, is_text = file[:3]
     if is_text:
         part = {"text": "File content:\n" + data.decode("utf-8", "replace")}
     else:
