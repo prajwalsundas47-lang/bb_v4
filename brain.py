@@ -63,12 +63,31 @@ def process(text):
             return think_later(words, "\nChat log for " + date + ":\n" + chats)
 
         intent = get_intent(words)
+        if intent == "propose_update":  # slow, so don't freeze the screen
+            return run_later(words, lambda: execute(intent, words))
         reply = execute(intent, words)
         if reply in ("Sorry Boss, I didn't understand.", "I don't remember that."):
             return think_later(words) if providers.active() else think(words)
 
     longmem.log(text, reply)
     return reply
+
+
+def run_later(text, job):
+    pending[0] += 1
+
+    def work():
+        try:
+            reply = job()
+            longmem.log(text, reply)
+            notify(reply)
+        except Exception as e:
+            notify(f"That failed: {e}")
+        finally:
+            pending[0] -= 1
+
+    threading.Thread(target=work, daemon=True).start()
+    return "Let me think..."
 
 
 def think_later(text, extra="", long=False):

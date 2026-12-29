@@ -15,21 +15,14 @@ import base64
 import urllib.request
 import urllib.error
 from settings import get_setting
-from ai import API_URL, MODEL  # reuse existing Claude wiring
+import re
+import providers
 
 GITHUB_API = "https://api.github.com"
 
 # Holds the most recently proposed (not-yet-applied) update so a follow-up
 # "apply update" / "cancel update" command knows what it's acting on.
 _pending = {"path": None, "content": None, "instruction": None}
-
-
-def _ssl_context():
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.load_verify_locations(cafile=certifi.where())
-    ctx.check_hostname = True
-    ctx.verify_mode = ssl.CERT_REQUIRED
-    return ctx
 
 
 def _gh_request(url, method="GET", data=None):
@@ -76,33 +69,36 @@ def propose_update(filename, instruction):
         "no markdown code fences, no commentary — just the raw file."
     )
 
-    api_key = get_setting("anthropic_api_key")
-    payload = json.dumps({
-        "model": MODEL,
-        "max_tokens": 4000,
-        "messages": [{"role": "user", "content": prompt}]
-    }).encode("utf-8")
-
-    req = urllib.request.Request(
-        API_URL, data=payload,
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json"
-        },
-        method="POST"
-    )
-
-    ctx = _ssl_context()
-
+    choice = providers.active()
+    if not choice:
+        return "Add an AI key first, then tap Model."
+    name, model = choice
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
     try:
-        with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        new_content = "".join(
-            b["text"] for b in data.get("content", []) if b.get("type") == "text"
-        ).strip()
+        if name == "anthropic":
+            body["max_tokens"] = 16000
+            data = providers.request(name, "/messages", body, timeout=180)
+            cut = data.get("stop_reason") == "max_tokens"
+            new_content = "".join(b["text"] for b in data.get("content", [])
+                                  if b.get("type") == "text")
+        else:
+            data = providers.request(name, "/chat/completions", body, timeout=180)
+            cut = data["choices"][0].get("finish_reason") == "length"
+            new_content = data["choices"][0]["message"].get("content") or ""
     except Exception as e:
-        return f"⚠️ AI request failed: {e}"
+        return f"AI request failed: {e}"
+
+    # drop code fences if the model added them anyway
+    new_content = re.sub(r"^```\w*\n|\n```$", "", new_content.strip())
+    if cut:
+        return "The model's answer was cut off, so I didn't keep it."
+    if new_content:
+        new_content += "\n"
+        if filename.endswith(".py"):
+            try:
+                compile(new_content, filename, "exec")
+            except SyntaxError as e:
+                return f"The draft has a syntax error on line {e.lineno}. Try again."
 
     if not new_content:
         return "⚠️ AI returned nothing — try rephrasing the instruction."
