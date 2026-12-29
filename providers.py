@@ -56,7 +56,10 @@ def select(name, model):
         set_setting("gemini_model", model)
 
 
-def request(name, path, body=None, timeout=40):
+def request(name, path, body=None, timeout=180):
+    # Helium thinks for a long time by default, so ask it to think less
+    if body and name == "gemini" and "helium" in body.get("model", ""):
+        body = dict(body, reasoning_effort="low")
     key = get_setting(name + "_api_key")
     headers = {"Content-Type": "application/json", "User-Agent": "BB/4.0"}
     if name == "anthropic":
