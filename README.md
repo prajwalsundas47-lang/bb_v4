@@ -20,5 +20,9 @@ In the app, type `set gemini api to YOUR_KEY`, then tap **Model** to choose a mo
 ## Privacy
 Chats, saved memories, screenshots you ask about and attachments are sent to the AI provider you use. Never commit API keys or tokens to this repo.
 
+## Screenshots
+<img src="1.jpg" width="200"> <img src="2.jpg" width="200">
+<img src="3.jpg" width="200"> <img src="4.jpg" width="200">
+
 ## License
 MIT
