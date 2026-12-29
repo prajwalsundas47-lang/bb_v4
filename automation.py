@@ -1,0 +1,257 @@
+"""Routines, reminders, daily planner, voice memos and developer mode."""
+import datetime
+import glob
+import json
+import os
+import re
+import threading
+import time
+
+import longmem
+from config import NOTES_FILE, ROUTINES_FILE
+
+try:
+    from jnius import autoclass
+    activity = autoclass("org.kivy.android.PythonActivity")
+except Exception:
+    activity = None
+try:  # app classes must be loaded here; background threads can't find them
+    Service = autoclass("org.bb.bbv4.BBAccessibilityService")
+except Exception:
+    Service = None
+
+_recorder, _player = [None], [None]
+BLOCKED = ("set_setting", "get_setting", "propose_update", "apply_update", "unknown")
+
+
+def routines():
+    try:
+        with open(ROUTINES_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_routines(data):
+    with open(ROUTINES_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def _screen(step):
+    """Back, home and tap, through BB's accessibility service."""
+    service = Service.getInstance() if Service else None
+    if service is None:
+        return "Turn on BB in Settings > Accessibility"
+    if step in ("go back", "go home"):
+        service.performGlobalAction(1 if step == "go back" else 2)
+    elif not service.clickByText(step[4:]):
+        return f"Could not find '{step[4:]}'"
+
+
+def _run(name, steps, notify):
+    from commands import execute
+    from nlp import get_intent
+    problems = []
+    try:
+        for step in steps:
+            low = step.lower()
+            wait = re.match(r"wait (\d+)", low)
+            if wait:
+                time.sleep(min(int(wait[1]), 60))
+                continue
+            try:
+                if low in ("go back", "go home") or low.startswith("tap "):
+                    error = _screen(low)
+                    if error:
+                        problems.append(error)
+                        break  # don't keep tapping on the wrong screen
+                elif get_intent(step) in BLOCKED:
+                    problems.append(f"Skipped '{step}'")
+                else:
+                    execute(get_intent(step), step)
+            except Exception as e:
+                problems.append(f"{step}: {e}")
+            time.sleep(2)
+        notify(f"Routine '{name}' finished." + ("\n" + "\n".join(problems) if problems else ""))
+    finally:
+        if activity:
+            import jnius
+            jnius.detach()
+
+
+def _routine(t, notify):
+    low = t.lower()
+    m = re.match(r"(?i)(?:create|make) (?:routine|shortcut|workflow) ([^:]+?)\s*(?::| do | with )\s*(.+)", t)
+    if m:
+        steps = [s.strip() for s in re.split(r",|\band then\b|\bthen\b", m[2]) if s.strip()]
+        data = routines()
+        data[m[1].lower()] = steps
+        save_routines(data)
+        return f"Saved '{m[1]}':\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    if low in ("my routines", "my shortcuts"):
+        return "\n".join(f"{n}: {', '.join(s)}" for n, s in routines().items()) or "No routines yet."
+    m = re.match(r"delete (?:routine|shortcut) (.+)", low)
+    if m:
+        data = routines()
+        if data.pop(m[1], None) is None:
+            return "No routine with that name."
+        save_routines(data)
+        return f"Deleted '{m[1]}'."
+    m = re.match(r"(?:start|run) (?:my )?(.+)", low)
+    if m and m[1] in routines():
+        threading.Thread(target=_run, args=(m[1], routines()[m[1]], notify), daemon=True).start()
+        return f"Starting {m[1]}."
+
+
+def _clock(action, extras):
+    Intent = autoclass("android.content.Intent")
+    AlarmClock = autoclass("android.provider.AlarmClock")
+    intent = Intent(getattr(AlarmClock, action))
+    for key, value in extras:
+        intent.putExtra(getattr(AlarmClock, key), value)
+    intent.putExtra(AlarmClock.EXTRA_SKIP_UI, True)
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    activity.mActivity.startActivity(intent)
+
+
+def _time(hour, minute, half):
+    hour, minute = int(hour), int(minute or 0)
+    if half:
+        hour = hour % 12 + (12 if half.lower().startswith("p") else 0)
+    return (hour, minute) if hour < 24 and minute < 60 else None
+
+
+def _remind(t):
+    body = t[len("remind me "):]
+    if re.search(r"(?i)\btomorrow\b", body):
+        return "I can only set the next alarm time for now. Add it as a task instead."
+    m = re.search(r"(?i)\bin (\d+) (min|hour)\w*", body)
+    at = re.search(r"(?i)\bat (\d{1,2})(?:[:.](\d\d))?\s*([ap]\.?m\.?)?", body)
+    found = m or at
+    if not found:
+        return "Say when, e.g. remind me at 7 pm to study."
+    what = (body[:found.start()] + body[found.end():]).strip()
+    what = re.sub(r"(?i)^to\s+|\s+to$", "", what) or "Reminder"
+    now = datetime.datetime.now()
+    if m:
+        seconds = int(m[1]) * (60 if m[2].lower() == "min" else 3600)
+        if not 0 < seconds <= 86400:
+            return "Timers can be up to 24 hours."
+        when = now + datetime.timedelta(seconds=seconds)
+        action, extras = "ACTION_SET_TIMER", [("EXTRA_LENGTH", seconds)]
+    else:
+        if not at[3] and 1 <= int(at[1]) <= 12:
+            return f"{at[1]} am or pm? Please say the whole reminder again."
+        clock = _time(at[1], at[2], at[3])
+        if not clock:
+            return "That time doesn't look right."
+        when = now.replace(hour=clock[0], minute=clock[1], second=0, microsecond=0)
+        if when <= now:
+            when += datetime.timedelta(days=1)
+        action, extras = "ACTION_SET_ALARM", [("EXTRA_HOUR", clock[0]), ("EXTRA_MINUTES", clock[1])]
+    try:
+        _clock(action, extras + [("EXTRA_MESSAGE", what)])
+    except Exception as e:
+        return f"Could not set it in your Clock app: {e}"
+    longmem.add("reminder", f"{when:%Y-%m-%d %H:%M} {what}")
+    return f"Reminder set for {when:%d %b, %H:%M}: {what}"
+
+
+def briefing():
+    notes = longmem._load(NOTES_FILE)
+    pick = lambda kind: [n for n in notes if n["kind"] == kind]
+    lines = [f"Today is {datetime.date.today():%A, %d %B}."]
+    for title, items in (
+            ("Tasks to finish", pick("task")),
+            ("Schedule", sorted(pick("schedule"), key=lambda n: n["text"])),
+            ("Reminders", [n for n in pick("reminder") if n["text"].startswith(longmem.today())])):
+        if items:
+            lines.append(title + ":\n" + "\n".join(f"{n['id']}. {n['text']}" for n in items))
+    projects = pick("project")
+    if projects:
+        lines.append("Current project: " + projects[-1]["text"])
+    if len(lines) == 1:
+        lines.append("Nothing planned. Say: add task ...")
+    return "\n".join(lines)
+
+
+def _study_report():
+    week = {longmem.today(i) for i in range(7)}
+    totals, today = {}, 0
+    for n in longmem._load(NOTES_FILE):
+        if n["kind"] == "study" and n["date"] in week:
+            minutes, subject = n["text"].split(" min ", 1)
+            totals[subject] = totals.get(subject, 0) + int(minutes)
+            today += int(minutes) if n["date"] == longmem.today() else 0
+    return f"Today: {today} min. Last 7 days:\n" + (
+        "\n".join(f"{s}: {m} min" for s, m in totals.items()) or "nothing logged")
+
+
+def _memo(low):
+    folder = os.path.dirname(NOTES_FILE) or "."
+    memos = sorted(glob.glob(os.path.join(folder, "memo_*.m4a")))
+    if low == "my memos":
+        return f"{len(memos)} voice memo(s) saved." if memos else "No memos yet."
+    if low == "record memo":
+        if _recorder[0]:
+            return "Already recording. Say: stop memo"
+        recorder = autoclass("android.media.MediaRecorder")()
+        try:
+            recorder.setAudioSource(1)
+            recorder.setOutputFormat(2)
+            recorder.setAudioEncoder(3)
+            recorder.setOutputFile(os.path.join(folder, f"memo_{int(time.time())}.m4a"))
+            recorder.prepare()
+            recorder.start()
+        except Exception as e:
+            recorder.release()
+            return f"Could not record. Check the microphone permission. ({e})"
+        _recorder[0] = recorder
+        return "Recording memo. Type: stop memo"
+    if low == "stop memo":
+        if not _recorder[0]:
+            return "No memo is recording."
+        recorder, _recorder[0] = _recorder[0], None
+        try:
+            recorder.stop()
+        except Exception:
+            return "That memo was too short to save."
+        finally:
+            recorder.release()
+        return "Memo saved."
+    if not memos:
+        return "No memos yet."
+    if _player[0]:
+        _player[0].release()
+    _player[0] = autoclass("android.media.MediaPlayer")()
+    _player[0].setDataSource(memos[-1])
+    _player[0].prepare()
+    _player[0].start()
+    return "Playing your latest memo."
+
+
+def handle(text, notify):
+    """Return a reply, or None if this isn't an automation or planner command."""
+    t = text.strip().rstrip("?.! ")
+    low = t.lower()
+    if low.startswith("remind me "):
+        return _remind(t)
+    if low in ("daily briefing", "my briefing", "my day", "what should i finish today"):
+        return briefing()
+    if low in ("record memo", "stop memo", "play memo", "my memos"):
+        return _memo(low)
+    m = re.match(r"(?i)(?:add note|note)\s+(.+)", t)
+    if m:
+        return longmem.add("note", m[1])
+    if low in ("my notes", "my reminders", "my schedule"):
+        return longmem.show({"my notes": "note", "my reminders": "reminder", "my schedule": "schedule"}[low])
+    m = re.match(r"(?i)add schedule (\d{1,2})(?:[:.](\d\d))?\s*([ap]m)?\s+(.+)", t)
+    if m:
+        clock = _time(m[1], m[2], m[3])
+        return longmem.add("schedule", "%02d:%02d %s" % (*clock, m[4])) if clock else "That time doesn't look right."
+    m = re.match(r"(?i)studied (\d+) (min|hour)\w*(?: of| on)?\s+(.+)", t)
+    if m:
+        return longmem.add("study", f"{int(m[1]) * (60 if m[2].lower() == 'hour' else 1)} min {m[3].lower()}")
+    if low == "study report":
+        return _study_report()
+    return _routine(t, notify)

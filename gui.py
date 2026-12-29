@@ -23,7 +23,9 @@ import providers
 from bb_notify import register as register_notifier
 from screen_recorder_control import is_recording
 from settings import get_setting
-from voice import speak, start_listening, start_always_listening, stop_always_listening
+import ai
+import voice
+from voice import speak_natural as speak, start_listening, start_always_listening, stop_always_listening
 
 BG = (0.035, 0.043, 0.114, 1)
 INK = (0.925, 0.933, 1, 1)
@@ -138,6 +140,9 @@ class BBUI(BoxLayout):
         self.callback = callback
         self._wake_on = False
         self._busy = False
+        self._talk = False
+        self._silent = 0
+        self._listening = False
         self._torch_on = False
         self._idle_event = None
         self._typing = None
@@ -150,6 +155,7 @@ class BBUI(BoxLayout):
         self.add_widget(header)
 
         self.orb = Orb(size_hint_y=0.36)
+        self.orb.bind(on_touch_down=self._interrupt)
         self.add_widget(self.orb)
 
         self.log = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(10))
@@ -164,6 +170,7 @@ class BBUI(BoxLayout):
         chips = BoxLayout(size_hint=(None, None), height=dp(38), spacing=dp(8))
         chips.bind(minimum_width=chips.setter("width"))
         self._chip(chips, "Model", self.pick_model)
+        self.talk_tile = self._chip(chips, "Talk", self.toggle_talk)
         self.wake_tile = self._chip(chips, "Wake", self.toggle_wake)
         self.record_tile = self._chip(chips, "Record", self.toggle_record)
         self._chip(chips, "Camera", lambda *a: self.run("take a photo"))
@@ -291,7 +298,7 @@ class BBUI(BoxLayout):
         self._busy = False
         self._say("BB", reply, typed=True)
         seconds = 0.5
-        if get_setting("voice_enabled"):
+        if get_setting("voice_enabled") and reply != "Let me think..." and "```" not in reply:
             problem = speak(reply)
             if problem:
                 self._say("BB", problem)
@@ -429,12 +436,50 @@ class BBUI(BoxLayout):
 
     def _on_voice_result(self, text, error):
         def update(dt):
+            self._listening = False
             self._rest()
-            if error:
+            if self._talk:
+                self._silent = 0 if text else self._silent + 1
+                if self._silent >= 2 or (text and text.lower().strip() in
+                                         ("stop", "stop conversation", "that's all")):
+                    self._end_talk()
+                    return
+            if error and not self._talk:
                 self._say("BB", error)
             elif text:
                 self.run(text, "You")
         Clock.schedule_once(update, 0)
+
+    def toggle_talk(self, *args):
+        """Hands-free: listen, answer, listen again."""
+        if self._talk:
+            voice.stop_speaking()
+            self._end_talk()
+            return
+        if self._wake_on:
+            self.toggle_wake()
+        self._talk, self._silent, self._listening = True, 0, False
+        self.talk_tile.select(True)
+        self._talk_event = Clock.schedule_interval(self._talk_tick, 0.7)
+
+    def _end_talk(self):
+        if self._talk:
+            self._talk = False
+            self._talk_event.cancel()
+            self.talk_tile.select(False)
+            self._say("BB", "Talk mode off.")
+
+    def _talk_tick(self, dt):
+        # wait until BB has finished thinking and speaking
+        if not (self._busy or self._listening or ai.pending[0]
+                or voice.busy[0] or voice.is_speaking()):
+            self._listening = True
+            self.voice_mode()
+
+    def _interrupt(self, orb, touch):
+        if orb.collide_point(*touch.pos):
+            voice.stop_speaking()
+            self._rest()
 
     def toggle_wake(self, *args):
         self._wake_on = not self._wake_on
@@ -458,6 +503,8 @@ class BBUI(BoxLayout):
 
     def _on_async_notify(self, msg):
         def update(dt):
-            self._say("BB", msg)
+            self._say("BB", msg, typed=True)
             self._rest()
+            if get_setting("voice_enabled") and "```" not in msg:
+                speak(msg)
         Clock.schedule_once(update, 0)

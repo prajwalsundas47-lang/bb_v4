@@ -1,3 +1,4 @@
+import re
 import subprocess
 import threading
 
@@ -5,8 +6,11 @@ import providers
 
 from nlp import get_intent
 from commands import execute
-from ai import think
+import automation
+import longmem
+from ai import think, pending
 from bb_notify import notify
+from voice import stop_speaking
 from expert import ask_in_background
 from settings import get_setting
 
@@ -38,13 +42,48 @@ def process(text):
     if text.lower().startswith("ask "):
         return ask_study_question(text[4:].strip())
 
-    intent = get_intent(text)
-    reply = execute(intent, text)
+    words = longmem.clean(text)
+    code = re.match(r"(?i)(?:write|generate|create)(?: me)?(?: a| some)? (?:python (?:code|script|program|function)|code)\b", words)
+    if code:
+        return think_later(words, "\nDeveloper mode: reply with complete, runnable Python in one "
+                                  "code block, then at most three lines on how to run it.", True)
+    reply = automation.handle(words, notify)
+    if reply is None:
+        reply = longmem.handle(words)
+    if reply is None:
+        if words.lower().rstrip("?.! ") in ("stop", "stop talking", "be quiet"):
+            stop_speaking()
+            return "Okay."
+        day = re.search(r"(?i)\b(yesterday|today)\b", words)
+        if day and re.search(r"(?i)what (were|did) (we|i)|remember what", words):
+            date = longmem.today(1 if day[1].lower() == "yesterday" else 0)
+            chats = longmem.search(date=date)
+            if not chats:
+                return f"I have no saved chats from {day[1].lower()}."
+            return think_later(words, "\nChat log for " + date + ":\n" + chats)
 
-    if reply == "Sorry Boss, I didn't understand.":
-        if not providers.active():
-            return think(text)  # explains how to add a key
-        threading.Thread(target=lambda: notify(think(text)), daemon=True).start()
-        return "Let me think..."
+        intent = get_intent(words)
+        reply = execute(intent, words)
+        if reply in ("Sorry Boss, I didn't understand.", "I don't remember that."):
+            return think_later(words) if providers.active() else think(words)
 
+    longmem.log(text, reply)
     return reply
+
+
+def think_later(text, extra="", long=False):
+    """Ask the model in the background so the screen doesn't freeze."""
+    if not providers.active():
+        return think(text)
+    pending[0] += 1
+
+    def work():
+        try:
+            reply = think(text, extra, long)
+            longmem.log(text, reply)
+            notify(reply)
+        finally:
+            pending[0] -= 1
+
+    threading.Thread(target=work, daemon=True).start()
+    return "Let me think..."

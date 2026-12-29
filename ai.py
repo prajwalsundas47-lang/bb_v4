@@ -3,7 +3,9 @@ import certifi
 import json
 import urllib.request
 import urllib.error
+import longmem
 import providers
+from settings import get_setting
 
 API_URL = "https://api.anthropic.com/v1/messages"
 MODEL = "claude-haiku-4-5-20251001"
@@ -21,8 +23,9 @@ SYSTEM_PROMPT = (
 
 # Rolling conversation history, kept in memory for the app session.
 # Each entry is {"role": "user"|"assistant", "content": "..."}.
-HISTORY = []
-MAX_TURNS = 6  # 6 messages = 3 user/assistant exchanges of context
+MAX_TURNS = 12  # messages sent as context
+HISTORY = longmem.recent(MAX_TURNS // 2)  # survives restarts
+pending = [0]  # replies still being written
 
 
 def clear_history():
@@ -30,7 +33,7 @@ def clear_history():
     HISTORY.clear()
 
 
-def think(text):
+def think(text, extra="", long=False):
     """Reply using whichever provider and model is selected."""
     choice = providers.active()
     if not choice:
@@ -38,10 +41,17 @@ def think(text):
     name, model = choice
     messages = HISTORY + [{"role": "user", "content": text}]
 
+    detailed = get_setting("answer_style") == "detailed"
+    base = SYSTEM_PROMPT
+    if detailed:
+        base = base.replace("1-3 sentences", "a detailed, well organised answer")
+    saved = longmem.context() + extra
+
     try:
         if name == "anthropic":
             data = providers.request(name, "/messages", {
-                "model": model, "max_tokens": 500, "system": SYSTEM_PROMPT,
+                "model": model, "max_tokens": 4000 if long else 1500 if detailed else 500,
+                "system": base + saved,
                 "messages": messages,
                 "tools": [{"type": "web_search_20250305",
                            "name": "web_search", "max_uses": 3}]})
@@ -49,7 +59,7 @@ def think(text):
                              if b.get("type") == "text").strip()
         else:
             # only Claude gets the web search tool, so don't promise it here
-            system = SYSTEM_PROMPT.split("You have a web_search")[0]
+            system = base.split("You have a web_search")[0] + saved
             data = providers.request(name, "/chat/completions", {
                 "model": model,
                 "messages": [{"role": "system", "content": system}] + messages})
