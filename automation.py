@@ -38,14 +38,47 @@ def save_routines(data):
 
 
 def _screen(step):
-    """Back, home and tap, through BB's accessibility service."""
+    """Back, home, tap, type and scroll, through BB's accessibility service."""
     service = Service.getInstance() if Service else None
     if service is None:
         return "Turn on BB in Settings > Accessibility"
-    if step in ("go back", "go home"):
-        service.performGlobalAction(1 if step == "go back" else 2)
+    if step.lower() in ("go back", "go home"):
+        service.performGlobalAction(1 if step.lower() == "go back" else 2)
+    elif step.lower().startswith("type "):
+        if not service.typeText(step[5:]):
+            return "Tap a text box first (I don't type passwords)"
+    elif step.lower() in ("scroll up", "scroll down"):
+        if not service.scroll(step.lower() == "scroll down"):
+            return "Could not scroll"
     elif not service.clickByText(step[4:]):
         return f"Could not find '{step[4:]}'"
+
+
+def _is_screen(low):
+    return (low in ("go back", "go home", "scroll up", "scroll down")
+            or low.startswith(("tap ", "type ")))
+
+
+def _now(step, notify):
+    """One spoken or typed screen command: leave BB, then act."""
+    if Service is None or Service.getInstance() is None:
+        return "Turn on BB in Settings > Accessibility"
+    activity.mActivity.moveTaskToBack(True)
+
+    def work():
+        try:
+            time.sleep(2)
+            error = _screen(step)
+            if error:
+                notify(error)
+        except Exception as e:
+            notify(f"That failed: {e}")
+        finally:
+            import jnius
+            jnius.detach()
+
+    threading.Thread(target=work, daemon=True).start()
+    return "Okay."
 
 
 def _run(name, steps, notify):
@@ -60,8 +93,8 @@ def _run(name, steps, notify):
                 time.sleep(min(int(wait[1]), 60))
                 continue
             try:
-                if low in ("go back", "go home") or low.startswith("tap "):
-                    error = _screen(low)
+                if _is_screen(low):
+                    error = _screen(step)
                     if error:
                         problems.append(error)
                         break  # don't keep tapping on the wrong screen
@@ -234,6 +267,8 @@ def handle(text, notify):
     """Return a reply, or None if this isn't an automation or planner command."""
     t = text.strip().rstrip("?.! ")
     low = t.lower()
+    if _is_screen(low):
+        return _now(t, notify)
     if low.startswith("remind me "):
         return _remind(t)
     if low in ("daily briefing", "my briefing", "my day", "what should i finish today"):
