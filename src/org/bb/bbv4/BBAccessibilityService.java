@@ -144,6 +144,31 @@ public class BBAccessibilityService extends AccessibilityService {
         return dispatchGesture(gesture, null, null);
     }
 
+    /** Types into the focused box. Never touches password fields. */
+    public boolean typeText(String value) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        AccessibilityNodeInfo box = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (box == null || box.isPassword()) return false;
+        android.os.Bundle args = new android.os.Bundle();
+        args.putCharSequence(
+                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+        return box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    }
+
+    /** Swipes up to scroll down, or down to scroll up. */
+    public boolean scroll(boolean down) {
+        android.util.DisplayMetrics size = getResources().getDisplayMetrics();
+        float x = size.widthPixels / 2f;
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, size.heightPixels * (down ? 0.7f : 0.3f));
+        path.lineTo(x, size.heightPixels * (down ? 0.3f : 0.7f));
+        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription
+                        .StrokeDescription(path, 0, 300))
+                .build(), null, null);
+    }
+
     private static volatile String captureState = "idle";
 
     public static String getCaptureState() {
