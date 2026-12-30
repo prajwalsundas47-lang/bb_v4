@@ -6,7 +6,7 @@ android.add_src = src
 source.dir = .
 source.include_exts = py,png,jpg,json,xml
 services= Recordingservice:service.py:foreground:foregroundServiceType=mediaProjection
-version = 5.2
+version = 5.3
 
 requirements = python3==3.11.9,hostpython3==3.11.9,kivy==2.3.1,pyjnius,certifi,sympy,android
 
