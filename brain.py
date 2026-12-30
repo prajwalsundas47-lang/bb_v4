@@ -2,6 +2,7 @@ import re
 import subprocess
 import threading
 
+import diagnostics
 import providers
 
 from nlp import get_intent
@@ -35,7 +36,13 @@ def crash_log():
     return out[-3000:] or "No errors found in the log."
 
 
+SLOW = ("propose_update", "apply_update", "search", "weather", "wikipedia", "advanced_math")
+
+
 def process(text):
+    if text.lower().strip() == "diagnostics":
+        return run_later("diagnostics", diagnostics.report)
+
     if text.lower().strip() == "crash log":
         return crash_log()
 
@@ -63,7 +70,7 @@ def process(text):
             return think_later(words, "\nChat log for " + date + ":\n" + chats)
 
         intent = get_intent(words)
-        if intent == "propose_update":  # slow, so don't freeze the screen
+        if intent in SLOW:  # network or heavy work: don't freeze the screen
             return run_later(words, lambda: execute(intent, words))
         reply = execute(intent, words)
         if reply in ("Sorry Boss, I didn't understand.", "I don't remember that."):

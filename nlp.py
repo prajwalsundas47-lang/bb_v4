@@ -9,6 +9,7 @@ def _has_fuzzy_word(text, target, threshold=0.75):
 
 
 def get_intent(text):
+    import re
     text = text.lower().strip()
     words = text.split()
 
@@ -21,7 +22,7 @@ def get_intent(text):
         return "vision"
 
     # Greetings (whole-word match only, so "think"/"this" don't false-trigger)
-    if any(word in ("hi", "hello", "hey") for word in words):
+    if re.fullmatch(r"(hi|hello|hey)( there| bb| boss)?[!.?, ]*", text):
         return "greeting"
 
     # Identity
@@ -29,7 +30,7 @@ def get_intent(text):
         return "who_are_you"
 
     # Time
-    elif "time" in text:
+    elif re.search(r"^(what('?s| is)? )?(the )?time( is it)?( now)?\W*$|\bwhat time is it\b|\bcurrent time\b", text):
         return "time"
 
     # Self-update commands — MUST come before the recording checks below,
@@ -44,10 +45,10 @@ def get_intent(text):
     elif text in ("cancel update", "discard update"):
         return "cancel_update"
 
-    # Recording
-    elif "stop" in text and (_has_fuzzy_word(text, "record") or _has_fuzzy_word(text, "recording")):
+    # Recording: needs a clear command, so "world record" doesn't start capture
+    elif re.search(r"^(please )?(stop|end|finish)\b.*\b(record|recording|revord)\b", text):
         return "stop_recording"
-    elif _has_fuzzy_word(text, "record") or _has_fuzzy_word(text, "recording"):
+    elif re.search(r"^(please )?((start|begin) (the )?(screen )?(record|recording|revord)( (my|the) screen)?|record( (my|the))? screen|screen ?record(ing)?|record)( please)?\W*$", text):
         return "start_recording"
 
     # Date
@@ -70,7 +71,7 @@ def get_intent(text):
         return "volume_up"
     elif "volume down" in text or text == "quieter":
         return "volume_down"
-    elif "mute" in text:
+    elif re.search(r"\bmute\b", text):
         return "mute"
     elif "flashlight on" in text or "torch on" in text or "turn on the flashlight" in text or "turn on flashlight" in text:
         return "flashlight_on"

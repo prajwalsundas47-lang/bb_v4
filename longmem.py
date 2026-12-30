@@ -1,9 +1,8 @@
 """Saved memories, projects, tasks and the chat log."""
 import datetime
-import json
-import os
 import re
 import threading
+import storage
 
 from config import CHATS_FILE, NOTES_FILE
 from settings import set_setting
@@ -12,18 +11,10 @@ _lock = threading.Lock()
 
 
 def _load(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return []
-
+    return storage.load(path, [])
 
 def _save(path, data):
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(path + ".tmp", path)
-
+    storage.save(path, data)
 
 def today(offset=0):
     return str(datetime.date.today() - datetime.timedelta(days=offset))

@@ -1,7 +1,7 @@
 """Saved conversations for the side menu."""
-import json
 import os
 import time
+import storage
 
 from config import NOTES_FILE
 
@@ -10,18 +10,10 @@ KEEP = 50
 
 
 def load():
-    try:
-        with open(PATH, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return []  # newest first
-
+    return storage.load(PATH, [])  # newest first
 
 def _save(chats):
-    with open(PATH + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(chats[:KEEP], f, ensure_ascii=False)
-    os.replace(PATH + ".tmp", PATH)
-
+    storage.save(PATH, chats[:KEEP])
 
 def add(chat_id, who, text):
     """Add a message and return the chat's id (a new one if chat_id is None)."""

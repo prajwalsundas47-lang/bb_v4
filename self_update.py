@@ -12,6 +12,7 @@ import ssl
 import certifi
 import json
 import base64
+import time
 import urllib.request
 import urllib.error
 from settings import get_setting
@@ -54,6 +55,10 @@ def propose_update(filename, instruction):
     if not repo or not get_setting("github_token"):
         return ("I need GitHub access first. Say \"set github_token to "
                  "YOUR_TOKEN\" and \"set github_repo to owner/repo\".")
+
+    if (".." in filename or filename.startswith(("/", ".")) or
+            filename in ("self_update.py", "p4a_hook.py", "buildozer.spec")):
+        return f"{filename} is protected. Edit it yourself on GitHub."
 
     try:
         current_content, _ = _get_file(repo, filename)
@@ -125,7 +130,7 @@ def apply_update():
     try:
         main_sha = _gh_request(f"{GITHUB_API}/repos/{repo}/git/ref/heads/main")["object"]["sha"]
 
-        branch_name = f"bb-self-update-{filename.replace('/', '-').replace('.py', '')}"
+        branch_name = f"bb-self-update-{filename.replace('/', '-').replace('.py', '')}-{int(time.time())}"
         try:
             _gh_request(
                 f"{GITHUB_API}/repos/{repo}/git/refs",

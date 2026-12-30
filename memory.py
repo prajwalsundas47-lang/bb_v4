@@ -1,25 +1,14 @@
-import json
-import os
+import storage
 from config import MEMORY_FILE
 
 FILE = MEMORY_FILE
 
 
 def load_memory():
-    if not os.path.exists(FILE):
-        return {}
-
-    try:
-        with open(FILE, "r") as file:
-            return json.load(file)
-    except Exception:
-        return {}
-
+    return storage.load(FILE, {})
 
 def save_memory(data):
-    with open(FILE, "w") as file:
-        json.dump(data, file, indent=4)
-
+    storage.save(FILE, data)
 
 def remember(key, value):
     data = load_memory()
