@@ -24,13 +24,13 @@ def load(path, default):
             data = _read(path + ".bak", default)
         except (OSError, ValueError):
             return default
-        shutil.copy2(path + ".bak", path)
+        shutil.copyfile(path + ".bak", path)
         return data
 
 
 def save(path, data):
     if os.path.exists(path):
-        shutil.copy2(path, path + ".bak")
+        shutil.copyfile(path, path + ".bak")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.flush()
