@@ -1,6 +1,8 @@
 """AI companies BB can talk to. To add an OpenAI-compatible one, add a line."""
 import json
 import ssl
+import time
+import urllib.error
 import urllib.request
 
 import certifi
@@ -70,8 +72,14 @@ def request(name, path, body=None, timeout=180):
         PROVIDERS[name][0] + path,
         data=json.dumps(body).encode("utf-8") if body else None, headers=headers)
     ctx = ssl.create_default_context(cafile=certifi.where())
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as response:
-        return json.loads(response.read().decode("utf-8"))
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code != 503 or attempt == 2:  # 503 means busy, so try once more
+                raise
+            time.sleep(3)
 
 
 def list_models(name):

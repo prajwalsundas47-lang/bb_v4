@@ -35,6 +35,12 @@ ICONS = {
     "share": [(12, 15, 12, 3), (7, 16, 12, 21, 17, 16), (12, 15, 12, 21),
               (8, 12, 5, 12, 5, 3, 19, 3, 19, 12, 16, 12)],
     "download": [(12, 21, 12, 8), (7, 13, 12, 8, 17, 13), (5, 4, 19, 4)],
+    "wave": [(4, 10, 4, 14), (8, 6, 8, 18), (12, 3, 12, 21), (16, 7, 16, 17),
+             (20, 10, 20, 14)],
+    "speak": [(3, 9, 7, 9, 12, 5, 12, 19, 7, 15, 3, 15, 3, 9),
+              (15, 9, 17, 12, 15, 15), (18, 6, 21, 12, 18, 18)],
+    "retry": [(19, 8, 16, 5, 12, 4, 8, 5, 5, 8, 4, 12, 5, 16, 8, 19, 12, 20,
+               16, 19, 19, 16), (19, 21, 19, 16, 14, 16)],
     "close": [(7, 7, 17, 17), (7, 17, 17, 7)],
     "file": [(6, 3, 18, 3, 18, 16, 13, 21, 6, 21, 6, 3),
              (13, 21, 13, 16, 18, 16), (9, 12, 15, 12), (9, 8, 15, 8)],
@@ -182,6 +188,9 @@ class Globe(Widget):
         radius = min(self.width, self.height) * 0.4
         radius *= 1 + self.amp * math.sin(self.t * 7)
         cx, cy = self.center
+        if radius < dp(10):  # hidden while the keyboard is open
+            self.canvas.clear()
+            return
         cos_y, sin_y = math.cos(self.yaw), math.sin(self.yaw)
         cos_p, sin_p = math.cos(self.pitch), math.sin(self.pitch)
 
@@ -213,6 +222,20 @@ class Globe(Widget):
             Point(points=nodes, pointsize=dp(1.8))
             Color(*CLAY[:3], 0.5)
             Line(circle=(cx, cy, radius * 1.1), width=1)
+
+
+def keyboard_height(state={"rest": 0}):
+    """Pixels of the window that the Android keyboard is covering."""
+    from jnius import autoclass
+    current = autoclass("org.kivy.android.PythonActivity").mActivity
+    view = current.getWindow().getDecorView()
+    visible = autoclass("android.graphics.Rect")()
+    view.getWindowVisibleDisplayFrame(visible)
+    hidden = view.getHeight() - visible.bottom
+    if hidden < view.getHeight() * 0.15:  # just the navigation bar
+        state["rest"] = max(0, hidden)
+        return 0
+    return hidden - state["rest"]
 
 
 def share(text):

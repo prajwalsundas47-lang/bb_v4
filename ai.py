@@ -18,7 +18,9 @@ SYSTEM_PROMPT = (
     "read out loud over text-to-speech, no markdown, no visible reasoning. "
     "You have a web_search tool available — use it whenever the answer "
     "depends on current, changing, or recent information. Don't narrate "
-    "that you searched or that you reasoned, just answer naturally."
+    "that you searched or that you reasoned, just answer naturally. "
+    "You cannot perform phone actions from this chat, so never claim "
+    "that you did one, such as taking a screenshot."
 )
 
 # Rolling conversation history, kept in memory for the app session.
@@ -59,7 +61,8 @@ def think(text, extra="", long=False):
                              if b.get("type") == "text").strip()
         else:
             # only Claude gets the web search tool, so don't promise it here
-            system = base.split("You have a web_search")[0] + saved
+            system = (base.split("You have a web_search")[0]
+                      + "Never claim you performed a phone action." + saved)
             data = providers.request(name, "/chat/completions", {
                 "model": model,
                 "messages": [{"role": "system", "content": system}] + messages})

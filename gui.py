@@ -21,7 +21,7 @@ from kivy.utils import escape_markup
 
 import providers
 from ui_parts import (CLAY, IVORY, SLATE, SURFACE, MUTED, FileCard, Globe,
-                      IconButton, save, share)
+                      IconButton, keyboard_height, save, share)
 from bb_notify import register as register_notifier
 from screen_recorder_control import is_recording
 from settings import get_setting
@@ -36,7 +36,7 @@ GLASS = (1, 1, 1, 0.06)
 LINE = (1, 1, 1, 0.10)
 
 Window.clearcolor = BG
-Window.softinput_mode = "below_target"
+Window.softinput_mode = ""  # BB moves itself above the keyboard
 
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2300-\u27BF\u2B00-\u2BFF\uFE0F]+")
 SECRET = re.compile(r"(?i)^(set .*?(?:key|token|api) to ).+")
@@ -108,7 +108,9 @@ class BBUI(BoxLayout):
         self._torch_on = False
         self._idle_event = None
         self._typing = None
-        self.attachment = None
+        self.attachments = []
+        self._last = None
+        self._keyboard = 0
 
         header = BoxLayout(size_hint_y=None, height=dp(28))
         header.add_widget(text_label("BB", 18, INK, bold=True))
@@ -131,7 +133,6 @@ class BBUI(BoxLayout):
 
         chips = BoxLayout(size_hint=(None, None), height=dp(38), spacing=dp(8))
         chips.bind(minimum_width=chips.setter("width"))
-        self.talk_tile = self._chip(chips, "Talk", self.toggle_talk)
         self.wake_tile = self._chip(chips, "Wake", self.toggle_wake)
         self.record_tile = self._chip(chips, "Record", self.toggle_record)
         self._chip(chips, "Camera", lambda *a: self.run("take a photo"))
@@ -142,15 +143,20 @@ class BBUI(BoxLayout):
         strip = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(38),
                            bar_width=0)
         strip.add_widget(chips)
+        self.strip = strip
         self.add_widget(strip)
 
         bar = BoxLayout(orientation="vertical", size_hint_y=None,
                         padding=dp(8), spacing=dp(4))
         bar.bind(minimum_height=bar.setter("height"))
         panel(bar, SURFACE, LINE, dp(26))
-        self.preview = BoxLayout(size_hint_y=None, height=0)
+        self.cards = BoxLayout(size_hint=(None, None), height=dp(60), spacing=dp(8))
+        self.cards.bind(minimum_width=self.cards.setter("width"))
+        self.preview = ScrollView(do_scroll_y=False, size_hint_y=None, height=0,
+                                  bar_width=0)
+        self.preview.add_widget(self.cards)
         bar.add_widget(self.preview)
-        self.input = PasteInput(hint_text="Ask anything", multiline=False,
+        self.input = PasteInput(hint_text="Ask anything", multiline=True,
                                 size_hint_y=None, height=dp(44),
                                 font_size=sp(16), padding=[dp(8), dp(11)],
                                 background_normal="", background_active="",
@@ -158,27 +164,33 @@ class BBUI(BoxLayout):
                                 foreground_color=INK, cursor_color=CLAY,
                                 hint_text_color=SOFT)
         self.input.on_long_paste = self._pasted
-        self.input.bind(on_text_validate=self.send, text=self._paint_send)
+        self.input.bind(text=self._paint_send,
+                        minimum_height=lambda w, h: setattr(
+                            w, "height", max(dp(44), min(h, dp(130)))))
         bar.add_widget(self.input)
-        tools = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        plus = IconButton("plus", fill=GLASS)
+        tools = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(6))
+        plus = IconButton("plus")
         plus.bind(on_release=self.attach)
         tools.add_widget(plus)
-        self.model_chip = Pill(size_hint=(None, None), size=(dp(170), dp(40)),
-                               shorten=True, halign="center")
-        self.model_chip.bind(on_release=self.pick_model,
-                             size=lambda w, v: setattr(w, "text_size", (v[0] - dp(16), None)))
+        self.model_chip = Label(font_size=sp(13), color=SOFT, shorten=True,
+                                halign="right", valign="middle")
+        self.model_chip.bind(size=lambda w, v: setattr(w, "text_size", v),
+                             on_touch_down=self._model_touch)
         tools.add_widget(self.model_chip)
-        tools.add_widget(Widget())
+        self.talk_tile = IconButton("wave")
+        self.talk_tile.bind(on_release=self.toggle_talk)
+        tools.add_widget(self.talk_tile)
         self.voice_tile = IconButton("mic")
         self.voice_tile.bind(on_release=self.voice_mode)
         tools.add_widget(self.voice_tile)
-        self.send_button = IconButton("up", fill=GLASS)
+        self.send_button = IconButton("up", fill=CLAY)
         self.send_button.bind(on_release=self.send)
         tools.add_widget(self.send_button)
         bar.add_widget(tools)
         self.add_widget(bar)
         self._show_model()
+        self._paint_send()
+        Clock.schedule_interval(self._follow_keyboard, 0.15)
 
         register_notifier(self._on_async_notify)
 
@@ -227,20 +239,25 @@ class BBUI(BoxLayout):
         if not mine:
             self.orb.size_hint_y = 0.24
         if typed:
-            if not mine:
+            if not mine and clean != "Let me think...":
                 self._actions(clean)
             self._type(label, clean)
         Clock.schedule_once(self._to_bottom, 0.05)
 
     def _actions(self, text):
-        """Copy, share and (for code or long replies) download."""
+        """Copy, read aloud, try again, share and download."""
         row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(4))
-        items = [("copy", self._copy_text), ("share", self._share)]
+        question = self._last
+        items = [("copy", lambda: self._copy_text(text)),
+                 ("speak", lambda: speak(text))]
+        if question:
+            items.append(("retry", lambda: self.run(question)))
+        items.append(("share", lambda: self._share(text)))
         if "```" in text or len(text) > 600:
-            items.append(("download", self._download))
+            items.append(("download", lambda: self._download(text)))
         for icon, action in items:
             button = IconButton(icon, 34, color=SOFT)
-            button.bind(on_release=lambda w, a=action: a(text))
+            button.bind(on_release=lambda w, a=action: a())
             row.add_widget(button)
         row.add_widget(Widget())
         self.log.add_widget(row)
@@ -265,24 +282,52 @@ class BBUI(BoxLayout):
 
     def _show_model(self):
         current = providers.active()
-        self.model_chip.text = (current[1] if current else "Choose model") + "  v"
+        self.model_chip.text = current[1] if current else "Choose model"
+
+    def _model_touch(self, label, touch):
+        if label.collide_point(*touch.pos):
+            self.pick_model()
+            return True
+
+    def _follow_keyboard(self, dt):
+        """Keep the message box just above the keyboard."""
+        try:
+            height = keyboard_height()
+        except Exception:
+            height = Window.keyboard_height
+        if height == self._keyboard:
+            return
+        self._keyboard = height
+        self.padding = [dp(16), dp(16), dp(16), dp(16) + height]
+        if height:  # make room: hide the globe and the shortcut chips
+            self.orb.size_hint_y, self.orb.height, self.orb.opacity = None, 0, 0
+            self.strip.height = 0
+        else:
+            self.orb.opacity = 1
+            self.orb.size_hint_y = 0.36 if self.hello.parent else 0.24
+            self.strip.height = dp(38)
+        Clock.schedule_once(self._to_bottom, 0.1)
 
     def _paint_send(self, *args):
-        self.send_button.fill = (CLAY if self.input.text.strip() or self.attachment
-                                 else GLASS)
+        ready = self.input.text.strip() or self.attachments
+        self.send_button.fill = CLAY if ready else (*CLAY[:3], 0.45)
         self.send_button.draw()
 
-    def _set_attachment(self, file):
-        self.attachment = file
-        self.preview.clear_widgets()
-        if file:
-            self.preview.add_widget(FileCard(file, lambda: self._set_attachment(None)))
-        self.preview.height = dp(60) if file else 0
+    def _set_attachments(self, files):
+        self.attachments = list(files)
+        self.cards.clear_widgets()
+        for i, file in enumerate(self.attachments):
+            self.cards.add_widget(FileCard(file, lambda i=i: self._remove_file(i)))
+        self.preview.height = dp(60) if self.attachments else 0
         self._paint_send()
+
+    def _remove_file(self, index):
+        self._set_attachments(f for i, f in enumerate(self.attachments) if i != index)
 
     def _pasted(self, text):
         data = text.encode("utf-8")
-        self._set_attachment(("text/plain", data, True, "Pasted text"))
+        name = f"Pasted text {len(self.attachments) + 1}"
+        self._set_attachments(self.attachments + [("text/plain", data, True, name)])
 
     def _type(self, label, text):
         shown = [0]
@@ -322,6 +367,7 @@ class BBUI(BoxLayout):
         if not command or self._busy:
             return
         self._busy = True
+        self._last = None if SECRET.match(command) else command
         self._say(who, SECRET.sub(r"\1••••", command))
         self._set_state("thinking", "Thinking")
         # short delay so the thinking state is drawn before the work starts
@@ -421,11 +467,11 @@ class BBUI(BoxLayout):
     def attach(self, *args):
         from attach import pick
 
-        def done(file, message):
+        def done(files, message):
             def show(dt):
-                if file:
-                    self._set_attachment(file)
-                else:
+                if files:
+                    self._set_attachments(self.attachments + files)
+                if message:
                     self._say("BB", message)
             Clock.schedule_once(show, 0)
 
@@ -433,14 +479,16 @@ class BBUI(BoxLayout):
 
     def _send_file(self, question):
         from attach import ask
-        file = self.attachment
-        self._set_attachment(None)
+        files = self.attachments
+        self._set_attachments([])
         self._busy = True
-        card = AnchorLayout(anchor_x="right", size_hint_y=None, height=dp(60))
-        card.add_widget(FileCard(file))
+        self._last = None
         if self.hello.parent:
             self.log.remove_widget(self.hello)
-        self.log.add_widget(card)
+        for file in files:
+            card = AnchorLayout(anchor_x="right", size_hint_y=None, height=dp(60))
+            card.add_widget(FileCard(file))
+            self.log.add_widget(card)
         self._say("You", question)
         self._set_state("thinking", "Thinking")
 
@@ -452,16 +500,16 @@ class BBUI(BoxLayout):
                 speak(reply)
 
         def work():
-            reply = ask(file, question)
+            reply = ask(files, question)
             Clock.schedule_once(lambda dt: show(reply), 0)
 
         threading.Thread(target=work, daemon=True).start()
 
     def send(self, *args):
         text = self.input.text.strip()
-        if self.attachment and not self._busy:
+        if self.attachments and not self._busy:
             self.input.text = ""
-            self._send_file(text or "Describe this file.")
+            self._send_file(text or "Check these files.")
         elif text and not self._busy:
             self.input.text = ""
             self.run(text)

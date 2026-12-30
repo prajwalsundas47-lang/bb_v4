@@ -22,4 +22,16 @@ def after_apk_build(toolchain: ToolchainCL):
         android:exported="false" />
 '''
     manifest = manifest.replace('</application>', service_xml + '</application>')
+    # Android 11+ hides other apps and the speech service unless asked for
+    queries = '''    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+'''
+    manifest = manifest.replace('</manifest>', queries + '</manifest>')
     manifest_file.write_text(manifest, encoding="utf-8")
