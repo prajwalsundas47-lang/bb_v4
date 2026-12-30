@@ -3,6 +3,8 @@ import subprocess
 import threading
 
 import diagnostics
+import features
+import extras
 import providers
 
 from nlp import get_intent
@@ -54,9 +56,17 @@ def process(text):
     if code:
         return think_later(words, "\nDeveloper mode: reply with complete, runnable Python in one "
                                   "code block, then at most three lines on how to run it.", True)
-    reply = automation.handle(words, notify)
+    reply = extras.handle(words, run_later, think_later)
+    if reply == "Let me think...":
+        return reply
+    if reply is None:
+        reply = automation.handle(words, notify)
     if reply is None:
         reply = longmem.handle(words)
+    if reply is None:
+        reply = features.handle(words)
+        if isinstance(reply, tuple):
+            return think_later(words, "\n" + reply[1], True)
     if reply is None:
         if words.lower().rstrip("?.! ") in ("stop", "stop talking", "be quiet"):
             stop_speaking()
