@@ -5,6 +5,8 @@ except ImportError:
     ANDROID = False
 
 import difflib
+import re
+import time
 import threading
 from kivy.clock import Clock
 
@@ -37,23 +39,19 @@ def _match_wake_word(word):
     return False
 
 
+_LEADS = r"^((wake up|what'?s up|hey|hi|hello|okay|ok|yo|good (morning|evening|night))[ ,]+)+"
+_CALLS_ONLY = ("", "wake up", "what's up", "whats up", "are you there", "hello")
+
+
 def _extract_wake_command(text):
-    """
-    Returns the command text following a wake phrase, or None if no
-    wake phrase was detected anywhere in `text`.
-    """
-    words = text.lower().split()
-    if not words:
-        return None
-
-    if words[0] in _GREETING_WORDS and len(words) > 1:
-        if _match_wake_word(words[1]):
-            return " ".join(words[2:]).strip()
-        if len(words) > 2 and _match_wake_word(words[1] + words[2]):
-            return " ".join(words[3:]).strip()
-    elif _match_wake_word(words[0]):
-        return " ".join(words[1:]).strip()
-
+    """The command said with "BB" ("" if only calling BB), else None."""
+    words = re.sub(_LEADS, "", text.lower().strip()).split()
+    for size in (2, 1):  # "b b" before "b"
+        head = " ".join(words[:size])
+        if len(words) >= size and (head in ("b b", "be be", "bee bee") or
+                                   (size == 1 and (head == "bibi" or _match_wake_word(head)))):
+            rest = " ".join(words[size:]).strip(" ,.!?")
+            return "" if rest in _CALLS_ONLY else rest
     return None
 
 
@@ -358,6 +356,8 @@ def speak(text):
 
 
 _wake_active = [False]
+_wake_round = [0]  # stops an old loop from running beside a new one
+_awake_until = [0.0]  # after "BB", the next sentence needs no wake word
 _wake_recognizer = [None]
 _wake_listener_ref = [None]  # MUST stay referenced — see crash notes below
 _one_shot_listener_ref = [None]  # same, for the MIC-button path
@@ -428,24 +428,27 @@ def start_always_listening(on_wake_command, on_state_change=None):
         return
 
     _wake_active[0] = True
+    _wake_round[0] += 1
+    round_ = _wake_round[0]
     _wake_state_callback[0] = on_state_change
     activity = PythonActivity.mActivity
 
     def _handle_result(text, error):
-        if not _wake_active[0]:
+        if not _wake_active[0] or round_ != _wake_round[0]:
             return
 
         try:
-            if text:
+            if text and not (busy[0] or is_speaking()):  # don't hear yourself
                 command = _extract_wake_command(text)
-
+                if command is None and time.time() < _awake_until[0]:
+                    command = text
                 if command is not None:
-                    on_wake_command(command if command else None)
+                    _awake_until[0] = 0 if command else time.time() + 12
+                    on_wake_command(command or None)
         except Exception:
             pass
 
-        if _wake_active[0]:
-            _main_handler.postDelayed(_make_runnable(_restart_listening), 400)
+        _main_handler.postDelayed(_make_runnable(_restart_listening), 600)
 
     listener = _RecognitionListener(_handle_result)
     _wake_listener_ref[0] = listener  # CRITICAL: prevents Python GC from
@@ -462,7 +465,7 @@ def start_always_listening(on_wake_command, on_state_change=None):
         return intent
 
     def _restart_listening():
-        if not _wake_active[0] or _wake_recognizer[0] is None:
+        if round_ != _wake_round[0] or not _wake_active[0] or _wake_recognizer[0] is None:
             return
         try:
             _wake_recognizer[0].startListening(_build_intent())
@@ -483,6 +486,9 @@ def start_always_listening(on_wake_command, on_state_change=None):
     activity.runOnUiThread(_make_runnable(_create_recognizer))
 
 
+_one_shot = [None]
+
+
 def start_listening(on_result):
     """
     One-shot: starts Android's built-in speech recognizer, calls
@@ -500,6 +506,9 @@ def start_listening(on_result):
         if result_given[0]:
             return
         result_given[0] = True
+        if _one_shot[0] is not None:  # free the mic for wake listening
+            old, _one_shot[0] = _one_shot[0], None
+            PythonActivity.mActivity.runOnUiThread(_make_runnable(old.destroy))
         on_result(text, error)
 
     try:
@@ -521,6 +530,7 @@ def start_listening(on_result):
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
 
+                _one_shot[0] = recognizer
                 recognizer.startListening(intent)
             except Exception as e:
                 _safe_on_result(None, f"Could not start voice input: {e}")
@@ -528,11 +538,7 @@ def start_listening(on_result):
         activity.runOnUiThread(_make_runnable(_start))
 
         def _timeout_check(dt):
-            _safe_on_result(
-                None,
-                "No response after 8s — check that Pydroid 3 has Microphone "
-                "permission in Settings > Apps > Pydroid 3 > Permissions."
-            )
+            _safe_on_result(None, "I didn't hear anything.")
 
         Clock.schedule_once(_timeout_check, 8)
 

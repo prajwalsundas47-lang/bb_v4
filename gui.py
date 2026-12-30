@@ -208,6 +208,28 @@ class BBUI(BoxLayout):
         Clock.schedule_interval(self._follow_keyboard, 0.15)
 
         register_notifier(self._on_async_notify)
+        Clock.schedule_once(self._auto_wake, 1.5)
+
+    def _auto_wake(self, dt):
+        """Ask for mic and camera once, then listen without any tap."""
+        try:
+            from android.permissions import Permission, check_permission, request_permissions
+        except ImportError:
+            return
+        wanted = [Permission.RECORD_AUDIO, Permission.CAMERA]
+        if all(check_permission(p) for p in wanted):
+            self._wake_start()
+            return
+
+        def answered(permissions, results):
+            if check_permission(Permission.RECORD_AUDIO):
+                Clock.schedule_once(lambda dt: self._wake_start(), 0.5)
+
+        request_permissions(wanted, answered)
+
+    def _wake_start(self):
+        if not self._wake_on and not self._talk:
+            self.toggle_wake()
 
     def _chip(self, parent, text, action):
         chip = Pill(text=text, size_hint_x=None, width=dp(74))
@@ -590,6 +612,9 @@ class BBUI(BoxLayout):
         self.run("torch on" if self._torch_on else "torch off")
 
     def voice_mode(self, *args):
+        if self._wake_on:  # only one recognizer can use the mic
+            stop_always_listening()
+            self._resume_wake = True
         self._set_state("listening", "Listening")
         start_listening(self._on_voice_result)
 
@@ -597,6 +622,10 @@ class BBUI(BoxLayout):
         def update(dt):
             self._listening = False
             self._rest()
+            if getattr(self, "_resume_wake", False):
+                self._resume_wake = False
+                Clock.schedule_once(lambda dt: self._wake_on and start_always_listening(
+                    self._on_wake_command, self._on_wake_state), 1)
             if self._talk:
                 self._silent = 0 if text else self._silent + 1
                 if self._silent >= 2 or (text and text.lower().strip() in
@@ -627,6 +656,7 @@ class BBUI(BoxLayout):
             self._talk_event.cancel()
             self.talk_tile.select(False)
             self._say("BB", "Talk mode off.")
+            Clock.schedule_once(lambda dt: self._wake_start(), 1)
 
     def _talk_tick(self, dt):
         # wait until BB has finished thinking and speaking
@@ -644,7 +674,8 @@ class BBUI(BoxLayout):
         self._wake_on = not self._wake_on
         self.wake_tile.select(self._wake_on)
         if self._wake_on:
-            self._say("BB", "Wake mode on. Say 'Hey BB' any time.")
+            self._say("BB", "Wake mode on. Just say 'BB'.")
+            Window.allow_screensaver = False
             start_always_listening(self._on_wake_command, self._on_wake_state)
         else:
             stop_always_listening()
@@ -658,7 +689,15 @@ class BBUI(BoxLayout):
         Clock.schedule_once(update, 0)
 
     def _on_wake_command(self, command):
-        Clock.schedule_once(lambda dt: self.run(command, "You"), 0)
+        def act(dt):
+            if command:
+                self.run(command, "You")
+                return
+            self._say("BB", "Yes, Boss?")
+            if get_setting("voice_enabled"):
+                speak("Yes, Boss?")
+
+        Clock.schedule_once(act, 0)
 
     def _on_async_notify(self, msg):
         def update(dt):
