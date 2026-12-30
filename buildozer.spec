@@ -1,12 +1,12 @@
 [app]
-title = BB V4
+title = BB
 package.name = bbv4
 package.domain = org.bb
 android.add_src = src
 source.dir = .
 source.include_exts = py,png,jpg,json,xml
 services= Recordingservice:service.py:foreground:foregroundServiceType=mediaProjection
-version = 4.0
+version = 5.0
 
 requirements = python3==3.11.9,hostpython3==3.11.9,kivy==2.3.1,pyjnius,certifi,sympy,android
 
