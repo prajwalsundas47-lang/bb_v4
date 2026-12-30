@@ -15,6 +15,21 @@ from config import MEMORY_FILE, NOTES_FILE, ROUTINES_FILE
 PATH = os.path.join(os.path.dirname(NOTES_FILE) or ".", "features.json")
 _watch = [None]
 _card = [None]
+_ring = [None]
+HELP = """call NAME or NUMBER
+find my phone / stop ringing
+battery, ram, storage, diagnostics
+play music, pause music, next song
+pomodoro, start stopwatch, stop stopwatch
+add card Q = A, flashcard, show answer
+done habit NAME, my habits
+spent 50 on tea, my expenses
+countdown 2027-01-10
+convert 10 km to miles
+script / hooks / titles / thumbnail for TOPIC
+captions YOUR TEXT
+sms / whatsapp / email MESSAGE
+export data, import data"""
 UNITS = {("km", "miles"): 0.621371, ("m", "feet"): 3.28084, ("cm", "inches"): 0.393701,
          ("kg", "pounds"): 2.20462, ("litres", "gallons"): 0.264172}
 AI = {
@@ -70,6 +85,56 @@ def _music(word):
     return "Okay."
 
 
+def match_contacts(rows, name):
+    """rows are (name, number). Exact names win over partial ones."""
+    want, found = name.casefold(), {}
+    for who, number in rows:
+        if who and number:
+            found[(who, re.sub(r"[^\d+]", "", number))] = None
+    exact = [c for c in found if c[0].casefold() == want]
+    return exact or [c for c in found if want in c[0].casefold()]
+
+
+def _contacts():
+    Phone = _java("android.provider.ContactsContract$CommonDataKinds$Phone")
+    cursor = _activity().getContentResolver().query(Phone.CONTENT_URI, None, None, None, None)
+    rows = []
+    if cursor:
+        try:
+            who, number = cursor.getColumnIndex("display_name"), cursor.getColumnIndex("data1")
+            while cursor.moveToNext():
+                rows.append((cursor.getString(who), cursor.getString(number)))
+        finally:
+            cursor.close()
+    return rows
+
+
+def _call_name(name):
+    from android.permissions import Permission, check_permission, request_permissions
+    if not check_permission(Permission.READ_CONTACTS):
+        request_permissions([Permission.READ_CONTACTS])
+        return "Allow contacts, then type it again."
+    found = match_contacts(_contacts(), name)
+    if not found:
+        return f"No contact matches '{name}'."
+    if len(found) > 1:
+        return "Which one?\n" + "\n".join(f"call {number}  ({who})" for who, number in found[:8])
+    _open("tel:" + found[0][1])
+    return f"{found[0][0]} is ready in your dialer. Press call."
+
+
+def _find_phone(start):
+    if _ring[0]:
+        _ring[0].stop()
+        _ring[0] = None
+    if not start:
+        return "Stopped."
+    manager = _java("android.media.RingtoneManager")
+    _ring[0] = manager.getRingtone(_activity(), manager.getDefaultUri(4))
+    _ring[0].play()
+    return "Ringing. Type: stop ringing"
+
+
 def srt(text):
     words, out = text.split(), []
     stamp = lambda s: f"00:{int(s // 60):02}:{int(s % 60):02},{int(s * 1000 % 1000):03}"
@@ -118,6 +183,17 @@ def _run(t):
     if low == "storage":
         d = shutil.disk_usage(os.path.dirname(PATH))
         return f"Storage free: {d.free / 1e9:.1f} of {d.total / 1e9:.1f} GB."
+    m = re.fullmatch(r"(?:call|dial) (\+?[\d -]{3,20})", low)
+    if m:
+        _open("tel:" + m[1].replace(" ", "").replace("-", ""))
+        return "Number ready in your dialer. Press call."
+    m = re.fullmatch(r"(?i)(?:call|dial) (?!me\b)(.+)", t)
+    if m:
+        return _call_name(m[1])
+    if low in ("find my phone", "stop ringing"):
+        return _find_phone(low == "find my phone")
+    if low in ("help", "commands"):
+        return HELP
     m = re.fullmatch(r"(play|pause|next|previous) (music|song)", low)
     if m:
         return _music(m[1])
