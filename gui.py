@@ -4,6 +4,7 @@ import re
 import threading
 import traceback
 
+from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.core.clipboard import Clipboard
@@ -19,6 +20,7 @@ from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup
 
+import bubble
 import chats
 import providers
 from drawer import Drawer
@@ -208,6 +210,10 @@ class BBUI(BoxLayout):
         Clock.schedule_interval(self._follow_keyboard, 0.15)
 
         register_notifier(self._on_async_notify)
+        self._away, self._asked_overlay = False, False
+        app = App.get_running_app()
+        if app:
+            app.bind(on_pause=self._left, on_resume=self._back)
         Clock.schedule_once(self._auto_wake, 1.5)
 
     def _auto_wake(self, dt):
@@ -230,6 +236,42 @@ class BBUI(BoxLayout):
     def _wake_start(self):
         if not self._wake_on and not self._talk:
             self.toggle_wake()
+
+    def _left(self, *args):
+        self._away = True
+
+    def _back(self, *args):
+        self._away = False
+        if self._wake_on:
+            bubble.start()
+
+    def _start_bubble(self):
+        if bubble.allowed():
+            bubble.start()
+        elif not self._asked_overlay:
+            self._asked_overlay = True
+            from screen_recorder_control import request_overlay_permission
+            self._say("BB", "Allow BB to display over other apps, then come back.")
+            request_overlay_permission()
+
+    def _background_command(self, command):
+        """The screen is paused: answer in the bubble, fill the chat on return."""
+        command = command or ""
+        try:
+            reply = self.callback(command) if command else "Yes, Boss?"
+        except Exception as e:
+            reply = f"That failed: {e}"
+        shown = SECRET.sub(r"\1••••", command)
+        bubble.show((f"You: {shown}\n" if command else "") + f"BB: {reply}")
+        if get_setting("voice_enabled") and reply != "Let me think..." and "```" not in reply:
+            speak(reply)
+
+        def keep(dt):
+            if shown:
+                self._say("You", shown)
+            self._say("BB", reply)
+
+        Clock.schedule_once(keep, 0)
 
     def _chip(self, parent, text, action):
         chip = Pill(text=text, size_hint_x=None, width=dp(74))
@@ -676,19 +718,28 @@ class BBUI(BoxLayout):
         if self._wake_on:
             self._say("BB", "Wake mode on. Just say 'BB'.")
             Window.allow_screensaver = False
+            self._start_bubble()
             start_always_listening(self._on_wake_command, self._on_wake_state)
         else:
             stop_always_listening()
             self._say("BB", "Wake mode off.")
+            bubble.stop()
         self._rest()
 
     def _on_wake_state(self, state):
+        if self._away:
+            return
+
         def update(dt):
             if self._wake_on and not self._busy and state == "listening":
-                self._set_state("listening", "Say 'Hey BB'")
+                self._set_state("listening", "Say 'BB'")
         Clock.schedule_once(update, 0)
 
     def _on_wake_command(self, command):
+        if self._away:  # Kivy's clock is stopped, so work right here
+            self._background_command(command)
+            return
+
         def act(dt):
             if command:
                 self.run(command, "You")
@@ -700,9 +751,15 @@ class BBUI(BoxLayout):
         Clock.schedule_once(act, 0)
 
     def _on_async_notify(self, msg):
+        away = self._away
+        if away:
+            bubble.show(f"BB: {msg}")
+            if get_setting("voice_enabled") and "```" not in msg:
+                speak(msg)
+
         def update(dt):
             self._say("BB", msg, typed=True)
             self._rest()
-            if get_setting("voice_enabled") and "```" not in msg:
+            if not away and get_setting("voice_enabled") and "```" not in msg:
                 speak(msg)
         Clock.schedule_once(update, 0)

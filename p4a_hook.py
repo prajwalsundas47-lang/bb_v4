@@ -20,6 +20,10 @@ def after_apk_build(toolchain: ToolchainCL):
     <service
         android:name="org.bb.bbv4.FloatingControlService"
         android:exported="false" />
+    <service
+        android:name="org.bb.bbv4.BubbleService"
+        android:foregroundServiceType="microphone"
+        android:exported="false" />
 '''
     manifest = manifest.replace('</application>', service_xml + '</application>')
     # Android 11+ hides other apps and the speech service unless asked for

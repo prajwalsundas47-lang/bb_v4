@@ -145,7 +145,7 @@ if ANDROID:
         @java_method("(I)V")
         def onError(self, error):
             try:
-                self.on_result(None, f"Recognition error (code {error}).")
+                self.on_result(None, "I didn't catch that.")
             except Exception:
                 pass
 
