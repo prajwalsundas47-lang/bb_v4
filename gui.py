@@ -19,7 +19,9 @@ from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup
 
+import chats
 import providers
+from drawer import Drawer
 from ui_parts import (CLAY, IVORY, SLATE, SURFACE, MUTED, FileCard, Globe,
                       IconButton, keyboard_height, save, share)
 from bb_notify import register as register_notifier
@@ -111,11 +113,22 @@ class BBUI(BoxLayout):
         self.attachments = []
         self._last = None
         self._keyboard = 0
+        self.chat_id = None
 
-        header = BoxLayout(size_hint_y=None, height=dp(28))
-        header.add_widget(text_label("BB", 18, INK, bold=True))
-        self.status = text_label("Ready", 13, SOFT, "right")
+        header = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        menu = IconButton("menu")
+        menu.bind(on_release=lambda *a: Drawer(self).open())
+        header.add_widget(menu)
+        header.add_widget(text_label("BB", 18, INK, bold=True,
+                                     size_hint_x=None, width=dp(34)))
+        self.status = text_label("Ready", 13, SOFT, "right", shorten=True)
         header.add_widget(self.status)
+        new = IconButton("plus")
+        new.bind(on_release=lambda *a: self.new_chat())
+        header.add_widget(new)
+        send_all = IconButton("share")
+        send_all.bind(on_release=self._share_chat)
+        header.add_widget(send_all)
         self.add_widget(header)
 
         self.orb = Globe(size_hint_y=0.36)
@@ -172,11 +185,7 @@ class BBUI(BoxLayout):
         plus = IconButton("plus")
         plus.bind(on_release=self.attach)
         tools.add_widget(plus)
-        self.model_chip = Label(font_size=sp(13), color=SOFT, shorten=True,
-                                halign="right", valign="middle")
-        self.model_chip.bind(size=lambda w, v: setattr(w, "text_size", v),
-                             on_touch_down=self._model_touch)
-        tools.add_widget(self.model_chip)
+        tools.add_widget(Widget())
         self.talk_tile = IconButton("wave")
         self.talk_tile.bind(on_release=self.toggle_talk)
         tools.add_widget(self.talk_tile)
@@ -188,6 +197,12 @@ class BBUI(BoxLayout):
         tools.add_widget(self.send_button)
         bar.add_widget(tools)
         self.add_widget(bar)
+        footer = BoxLayout(size_hint_y=None, height=dp(22))
+        footer.add_widget(text_label("BB can make mistakes.", 11, SOFT))
+        self.model_chip = text_label("", 13, INK, "right", shorten=True)
+        self.model_chip.bind(on_touch_down=self._model_touch)
+        footer.add_widget(self.model_chip)
+        self.add_widget(footer)
         self._show_model()
         self._paint_send()
         Clock.schedule_interval(self._follow_keyboard, 0.15)
@@ -200,7 +215,7 @@ class BBUI(BoxLayout):
         parent.add_widget(chip)
         return chip
 
-    def _say(self, who, text, typed=False):
+    def _say(self, who, text, typed=False, replay=False):
         clean = EMOJI.sub("", str(text)).strip()
         if self.hello.parent:
             self.log.remove_widget(self.hello)
@@ -236,6 +251,13 @@ class BBUI(BoxLayout):
         label.bind(on_touch_down=hold)
         row.add_widget(label)
         self.log.add_widget(row)
+        if not replay and (mine or typed) and clean != "Let me think...":
+            try:
+                self.chat_id = chats.add(self.chat_id, who, clean)
+            except OSError as e:
+                print("chat not saved:", e)
+        if replay and not mine:
+            self._actions(clean)
         if not mine:
             self.orb.size_hint_y = 0.24
         if typed:
@@ -284,6 +306,46 @@ class BBUI(BoxLayout):
         current = providers.active()
         self.model_chip.text = current[1] if current else "Choose model"
 
+    def new_chat(self):
+        if self._busy:
+            self.status.text = "Wait for BB to finish"
+            return
+        if self._typing:
+            self._typing()
+        voice.stop_speaking()
+        ai.clear_history()
+        self.chat_id, self._last = None, None
+        self.log.clear_widgets()
+        self.log.add_widget(self.hello)
+        self._set_attachments([])
+        if not self._keyboard:
+            self.orb.size_hint_y = 0.36
+        self.scroll.scroll_y = 1
+
+    def open_chat(self, chat_id):
+        chat = chats.get(chat_id)
+        if not chat or self._busy:
+            return
+        self.new_chat()
+        self.chat_id = chat_id
+        question = None
+        for who, text in chat["messages"]:
+            if who != "BB":
+                question = text
+            elif question:  # so BB remembers what was said
+                ai.HISTORY.extend([{"role": "user", "content": question},
+                                   {"role": "assistant", "content": text}])
+                question = None
+            self._say(who, text, replay=True)
+        del ai.HISTORY[:-ai.MAX_TURNS]
+
+    def _share_chat(self, *args):
+        chat = chats.get(self.chat_id)
+        if not chat:
+            self.status.text = "Nothing to share yet"
+            return
+        self._share("\n\n".join(f"{who}: {text}" for who, text in chat["messages"]))
+
     def _model_touch(self, label, touch):
         if label.collide_point(*touch.pos):
             self.pick_model()
@@ -310,8 +372,11 @@ class BBUI(BoxLayout):
 
     def _paint_send(self, *args):
         ready = self.input.text.strip() or self.attachments
-        self.send_button.fill = CLAY if ready else (*CLAY[:3], 0.45)
-        self.send_button.draw()
+        for button, show in ((self.send_button, bool(ready)),
+                             (self.talk_tile, not ready or self._talk)):
+            button.width = dp(40) if show else 0
+            button.opacity = 1 if show else 0
+            button.disabled = not show
 
     def _set_attachments(self, files):
         self.attachments = list(files)
