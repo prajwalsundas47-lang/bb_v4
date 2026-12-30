@@ -266,6 +266,9 @@ def _memo(low):
 def handle(text, notify):
     """Return a reply, or None if this isn't an automation or planner command."""
     t = text.strip().rstrip("?.! ")
+    said = re.match(r"(?i)(?:please )?(?:click|press|touch|tap)(?: on)?(?: the)? (.+)", t)
+    if said:
+        t = "tap " + said[1]
     low = t.lower()
     if _is_screen(low):
         return _now(t, notify)

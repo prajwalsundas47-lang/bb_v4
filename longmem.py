@@ -96,6 +96,8 @@ def handle(text):
     t = clean(text).rstrip("?.! ")
     low = t.lower()
 
+    if low in ("show history", "chat history", "show chat history"):
+        return search() or "No chats yet."
     if low in ("short answers", "detailed answers"):
         set_setting("answer_style", low.split()[0])
         return f"Okay, {low} from now."
