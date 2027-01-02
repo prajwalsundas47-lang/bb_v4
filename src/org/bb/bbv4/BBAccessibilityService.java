@@ -184,6 +184,45 @@ public class BBAccessibilityService extends AccessibilityService {
                 .build(), null, null);
     }
 
+    /** Swipes the finger left, right, up or down. */
+    public boolean swipe(String way) {
+        android.util.DisplayMetrics size = getResources().getDisplayMetrics();
+        float w = size.widthPixels, h = size.heightPixels;
+        float x1 = w * 0.5f, y1 = h * 0.5f, x2 = x1, y2 = y1;
+        if (way.equals("left")) { x1 = w * 0.85f; x2 = w * 0.15f; }
+        else if (way.equals("right")) { x1 = w * 0.15f; x2 = w * 0.85f; }
+        else if (way.equals("up")) { y1 = h * 0.7f; y2 = h * 0.3f; }
+        else { y1 = h * 0.3f; y2 = h * 0.7f; }
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x1, y1);
+        path.lineTo(x2, y2);
+        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription
+                        .StrokeDescription(path, 0, 250))
+                .build(), null, null);
+    }
+
+    /** Two quick taps in the middle: likes a video in TikTok and Instagram. */
+    public boolean doubleTap() {
+        android.util.DisplayMetrics size = getResources().getDisplayMetrics();
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(size.widthPixels * 0.5f, size.heightPixels * 0.45f);
+        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription
+                        .StrokeDescription(path, 0, 50))
+                .addStroke(new android.accessibilityservice.GestureDescription
+                        .StrokeDescription(path, 150, 50))
+                .build(), null, null);
+    }
+
+    /** Taps a point given in thousandths of the full screen. */
+    public boolean tapRelative(int x, int y) {
+        android.util.DisplayMetrics size = new android.util.DisplayMetrics();
+        ((android.view.WindowManager) getSystemService(WINDOW_SERVICE))
+                .getDefaultDisplay().getRealMetrics(size);
+        return tap(size.widthPixels * x / 1000, size.heightPixels * y / 1000);
+    }
+
     private static volatile String captureState = "idle";
 
     public static String getCaptureState() {
