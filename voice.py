@@ -506,6 +506,8 @@ def start_listening(on_result):
         if result_given[0]:
             return
         result_given[0] = True
+        from phone import nepali
+        text = nepali(text)
         if _one_shot[0] is not None:  # free the mic for wake listening
             old, _one_shot[0] = _one_shot[0], None
             PythonActivity.mActivity.runOnUiThread(_make_runnable(old.destroy))
@@ -528,7 +530,9 @@ def start_listening(on_result):
 
                 intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+                from settings import get_setting
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                                get_setting("speech_language") or Locale.getDefault().toString())
 
                 _one_shot[0] = recognizer
                 recognizer.startListening(intent)

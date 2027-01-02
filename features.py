@@ -18,6 +18,15 @@ _card = [None]
 _ring = [None]
 HELP = """call NAME or NUMBER
 find my phone / stop ringing
+search TOPIC, summarize LINK, news, speed test, convert 100 usd to npr
+remind me tomorrow at 7 pm to X, add event X on friday at 5 pm, today's events
+ringer silent/vibrate/normal, dnd on/off, screen timeout 60 seconds
+save contact NAME NUMBER, scan to pdf
+identify object, read text from photo, translate photo, describe image
+solve maths from photo, summarize pdf
+morning briefing at 7:00, add content IDEA, content calendar
+routines named charging or headphones run by themselves
+voice language nepali/english, backup ai on/off
 battery, ram, storage, diagnostics
 play music, pause music, next song
 pomodoro, start stopwatch, stop stopwatch

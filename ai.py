@@ -35,6 +35,39 @@ def clear_history():
     HISTORY.clear()
 
 
+def _ask(name, model, base, saved, messages, detailed, long):
+    if name == "anthropic":
+        data = providers.request(name, "/messages", {
+            "model": model, "max_tokens": 4000 if long else 1500 if detailed else 500,
+            "system": base + saved,
+            "messages": messages,
+            "tools": [{"type": "web_search_20250305",
+                       "name": "web_search", "max_uses": 3}]})
+        return " ".join(b["text"] for b in data.get("content", [])
+                        if b.get("type") == "text").strip()
+    # only Claude gets the web search tool, so don't promise it here
+    system = (base.split("You have a web_search")[0]
+              + "Never claim you performed a phone action." + saved)
+    data = providers.request(name, "/chat/completions", {
+        "model": model,
+        "messages": [{"role": "system", "content": system}] + messages})
+    return (data["choices"][0]["message"].get("content") or "").strip()
+
+
+def _backup(failed, base, saved, messages, detailed, long):
+    """Try another AI you have a key for when the first is busy or out of quota."""
+    for name, (_, model) in providers.PROVIDERS.items():
+        if name == failed or not model or not providers.has_key(name):
+            continue
+        try:
+            reply = _ask(name, model, base, saved, messages, detailed, long)
+        except Exception:
+            continue
+        if reply:
+            return f"{reply} (backup: {name})"
+    return None
+
+
 def think(text, extra="", long=False):
     """Reply using whichever provider and model is selected."""
     choice = providers.active()
@@ -50,23 +83,14 @@ def think(text, extra="", long=False):
     saved = longmem.context() + extra
 
     try:
-        if name == "anthropic":
-            data = providers.request(name, "/messages", {
-                "model": model, "max_tokens": 4000 if long else 1500 if detailed else 500,
-                "system": base + saved,
-                "messages": messages,
-                "tools": [{"type": "web_search_20250305",
-                           "name": "web_search", "max_uses": 3}]})
-            reply = " ".join(b["text"] for b in data.get("content", [])
-                             if b.get("type") == "text").strip()
-        else:
-            # only Claude gets the web search tool, so don't promise it here
-            system = (base.split("You have a web_search")[0]
-                      + "Never claim you performed a phone action." + saved)
-            data = providers.request(name, "/chat/completions", {
-                "model": model,
-                "messages": [{"role": "system", "content": system}] + messages})
-            reply = (data["choices"][0]["message"].get("content") or "").strip()
+        try:
+            reply = _ask(name, model, base, saved, messages, detailed, long)
+        except urllib.error.HTTPError as e:
+            reply = None
+            if e.code in (429, 503) and get_setting("backup_ai") is not False:
+                reply = _backup(name, base, saved, messages, detailed, long)
+            if reply is None:
+                raise
 
         if not reply:
             return "The model sent an empty reply. Try another model."

@@ -10,11 +10,15 @@ from nlp import get_intent
 from commands import execute
 import automation
 import longmem
+import phone
 from ai import think, pending
 from bb_notify import notify
 from voice import stop_speaking
 from expert import ask_in_background
 from settings import get_setting
+
+
+phone.start()
 
 
 def ask_study_question(question):
@@ -55,7 +59,13 @@ def process(text):
     if code:
         return think_later(words, "\nDeveloper mode: reply with complete, runnable Python in one "
                                   "code block, then at most three lines on how to run it.", True)
-    reply = automation.handle(words, notify)
+    reply = phone.handle(text)
+    if isinstance(reply, tuple):
+        if reply[0] == "job":
+            return run_later(text, reply[1])
+        return answer_from_web(reply[1], *reply[2])
+    if reply is None:
+        reply = automation.handle(words, notify)
     if reply is None:
         reply = longmem.handle(words)
     if reply is None:
@@ -83,6 +93,21 @@ def process(text):
 
     longmem.log(text, reply)
     return reply
+
+
+def answer_from_web(question, kind, value):
+    def job():
+        try:
+            found = phone.material(kind, value)
+        except Exception as e:
+            if kind != "search":
+                return f"I couldn't read that page: {e}"
+            return execute("search", "search " + value)  # the old quick search
+        if providers.active():
+            return think(question, found)
+        return found.replace(phone.UNTRUSTED, "")[:1500]
+
+    return run_later(question, job)
 
 
 def run_later(text, job):
