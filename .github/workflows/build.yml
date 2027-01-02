@@ -37,8 +37,20 @@ jobs:
         run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
 
       - name: Build APK with Buildozer
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          yes | buildozer android debug
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > bb.keystore
+            export P4A_RELEASE_KEYSTORE="$PWD/bb.keystore"
+            export P4A_RELEASE_KEYSTORE_PASSWD="$KEYSTORE_PASS"
+            export P4A_RELEASE_KEYALIAS_PASSWD="$KEYSTORE_PASS"
+            export P4A_RELEASE_KEYALIAS=bb
+            yes | buildozer android release
+          else
+            yes | buildozer android debug
+          fi
 
       - name: Dump generated AndroidManifest.xml on failure
         if: failure()
