@@ -1,4 +1,6 @@
 [app]
+android.allow_backup = False
+android.release_artifact = apk
 title = BB
 package.name = bbv4
 package.domain = org.bb

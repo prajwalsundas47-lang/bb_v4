@@ -31,6 +31,12 @@ def blocked(name):
     name = name.lower().replace(" ", "")
     return any(word in name for word in BLOCKED_APPS)
 
+SAFE_APPS = ("org.bb.", "com.google.android.youtube", "com.whatsapp")
+
+
+def safe_app(package):
+    return package.startswith(SAFE_APPS) or "launcher" in package
+
 
 def parse_action(reply):
     found = re.search(r"\{.*\}", reply, re.S)
@@ -117,7 +123,7 @@ def _loop(run):
         while len(_job["history"]) < MAX_STEPS and run == _job["run"]:
             time.sleep(2)
             current = str(_service().currentApp())
-            if blocked(current) and not current.startswith("org.bb."):
+            if not safe_app(current):
                 raise RuntimeError("This screen is private or for money, so I stopped.")
             items = _screen()
             listing = "\n".join(f"{n}. [{i[1]}] {i[0]}" for n, i in enumerate(items))

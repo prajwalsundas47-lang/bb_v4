@@ -43,7 +43,7 @@ Window.clearcolor = BG
 Window.softinput_mode = ""  # BB moves itself above the keyboard
 
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2300-\u27BF\u2B00-\u2BFF\uFE0F]+")
-SECRET = re.compile(r"(?i)^(set .*?(?:key|token|api) to ).+")
+SECRET = re.compile(r"(?i)^((?:hey\s+)?(?:bb\b[\s,:]*)?set .*?(?:key|token|api) to ).+")
 
 
 def panel(widget, fill=GLASS, line=LINE, radius=None):

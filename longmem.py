@@ -21,7 +21,7 @@ def today(offset=0):
 
 
 def log(user, reply):
-    if re.match(r"(?i)\s*(set |get setting)", user):  # may contain keys
+    if re.match(r"(?i)\s*(set |get setting)", clean(user)):  # may contain keys
         return
     with _lock:
         chats = _load(CHATS_FILE)

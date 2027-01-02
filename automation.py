@@ -44,6 +44,8 @@ def _screen(step):
         return "Turn on BB in Settings > Accessibility"
     if step.lower() in ("go back", "go home"):
         service.performGlobalAction(1 if step.lower() == "go back" else 2)
+    elif not __import__("pilot").safe_app(str(service.currentApp())):
+        return "I don't control that app."
     elif step.lower().startswith("type "):
         if not service.typeText(step[5:]):
             return "Tap a text box first (I don't type passwords)"

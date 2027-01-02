@@ -462,13 +462,19 @@ def start_always_listening(on_wake_command, on_state_change=None):
             return
 
         try:
-            if text and not (busy[0] or is_speaking()):  # don't hear yourself
+            if busy[0] or is_speaking():  # don't hear yourself
+                if time.time() < _awake_until[0]:
+                    _awake_until[0] = time.time() + 30
+            elif text:
                 command = _extract_wake_command(text)
                 if command is None and time.time() < _awake_until[0]:
                     command = text
                 if command is not None:
-                    _awake_until[0] = 0 if command else time.time() + 12
-                    on_wake_command(command or None)
+                    if command.lower() in ("bye", "stop listening", "go to sleep"):
+                        _awake_until[0] = 0
+                    else:
+                        _awake_until[0] = time.time() + 30
+                        on_wake_command(command or None)
         except Exception:
             pass
 
