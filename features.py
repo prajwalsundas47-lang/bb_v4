@@ -27,6 +27,7 @@ solve maths from photo, summarize pdf
 morning briefing at 7:00, add content IDEA, content calendar
 routines named charging or headphones run by themselves
 voice language nepali/english, backup ai on/off
+pilot TASK, or open APP and DO SOMETHING; stop, yes, no
 battery, ram, storage, diagnostics
 play music, pause music, next song
 pomodoro, start stopwatch, stop stopwatch

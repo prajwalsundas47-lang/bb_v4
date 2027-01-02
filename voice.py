@@ -306,6 +306,27 @@ def is_speaking():
         return False
 
 
+_muted = [False]
+
+
+def quiet(on):
+    """Mute media while wake mode listens, which hides the recognizer's beep.
+    Media stays on while something is playing or BB is speaking."""
+    if not ANDROID:
+        return
+    try:
+        audio = PythonActivity.mActivity.getSystemService("audio")
+        if on and (busy[0] or is_speaking() or (not _muted[0] and audio.isMusicActive())):
+            return
+        if on and _muted[0] and audio.isMusicActive():
+            on = False  # something started playing
+        if on != _muted[0]:
+            audio.adjustStreamVolume(3, -100 if on else 100, 0)  # music stream
+            _muted[0] = on
+    except Exception:
+        pass
+
+
 def speak_natural(text):
     """ElevenLabs voice if a key is saved, otherwise Android's voice."""
     from settings import get_setting
@@ -313,6 +334,7 @@ def speak_natural(text):
             and get_setting("elevenlabs_enabled")):
         return speak(text)
     busy[0] = True
+    quiet(False)
 
     def work():
         try:
@@ -339,6 +361,7 @@ def speak(text):
     if not ANDROID:
         return "Voice output is not available on this device."
 
+    quiet(False)
     _init_tts()
 
     if _tts_failed:
@@ -374,6 +397,7 @@ def _notify_wake_state(state):
 
 
 def stop_always_listening():
+    quiet(False)
     _wake_active[0] = False
     _wake_listener_ref[0] = None
     _wake_state_callback[0] = None
@@ -468,6 +492,7 @@ def start_always_listening(on_wake_command, on_state_change=None):
         if round_ != _wake_round[0] or not _wake_active[0] or _wake_recognizer[0] is None:
             return
         try:
+            quiet(True)
             _wake_recognizer[0].startListening(_build_intent())
             _notify_wake_state("listening")
         except Exception:
@@ -478,6 +503,7 @@ def start_always_listening(on_wake_command, on_state_change=None):
             recognizer = SpeechRecognizer.createSpeechRecognizer(activity)
             recognizer.setRecognitionListener(listener)
             _wake_recognizer[0] = recognizer
+            quiet(True)
             recognizer.startListening(_build_intent())
             _notify_wake_state("listening")
         except Exception:

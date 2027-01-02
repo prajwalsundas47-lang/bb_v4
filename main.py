@@ -44,5 +44,13 @@ class BBApp(App):
             return _build_error_screen("STARTUP ERROR — screenshot this:\n\n" + traceback.format_exc())
 
 
+    def on_stop(self):
+        try:
+            from voice import quiet
+            quiet(False)
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     BBApp().run()

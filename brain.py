@@ -11,6 +11,7 @@ from commands import execute
 import automation
 import longmem
 import phone
+import pilot
 from ai import think, pending
 from bb_notify import notify
 from voice import stop_speaking
@@ -59,7 +60,9 @@ def process(text):
     if code:
         return think_later(words, "\nDeveloper mode: reply with complete, runnable Python in one "
                                   "code block, then at most three lines on how to run it.", True)
-    reply = phone.handle(text)
+    reply = pilot.handle(text)
+    if reply is None:
+        reply = phone.handle(text)
     if isinstance(reply, tuple):
         if reply[0] == "job":
             return run_later(text, reply[1])
