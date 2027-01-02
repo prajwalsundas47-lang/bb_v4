@@ -37,7 +37,10 @@ def look(question):
 def _work(service, path, key, question):
     try:
         time.sleep(2)  # wait for BB to leave the screen
-        bb = service.getInstance()
+        bb = service.getInstance().    
+    from pilot import safe_app
+    if not safe_app(str(bb.currentApp())):
+    raise ValueError("I don't look at that app")
         bb.captureScreen(path)
         for _ in range(50):
             if service.getCaptureState() != "busy":
