@@ -35,6 +35,15 @@ PHOTO = {
 }
 
 
+LANGUAGES = dict(pair.split(":") for pair in (
+    "english:en-US nepali:ne-NP hindi:hi-IN bengali:bn-IN urdu:ur-PK tamil:ta-IN "
+    "telugu:te-IN marathi:mr-IN gujarati:gu-IN punjabi:pa-IN chinese:zh-CN "
+    "japanese:ja-JP korean:ko-KR spanish:es-ES french:fr-FR german:de-DE "
+    "italian:it-IT portuguese:pt-BR russian:ru-RU arabic:ar-SA turkish:tr-TR "
+    "indonesian:id-ID malay:ms-MY thai:th-TH vietnamese:vi-VN dutch:nl-NL "
+    "polish:pl-PL persian:fa-IR swahili:sw-KE filipino:fil-PH").split())
+
+
 def nepali(text):
     """Turn a few spoken Nepali commands into BB's English ones."""
     if not text:
@@ -359,10 +368,11 @@ def handle(text):
         return longmem.add("content", m[1])
     if low == "content calendar":
         return longmem.show("content")
-    m = re.fullmatch(r"voice language (nepali|english)", low)
-    if m:
-        set_setting("speech_language", "ne-NP" if m[1] == "nepali" else "")
-        return f"The mic button now listens in {m[1].title()}."
+    m = re.fullmatch(r"(?:voice language|speak|listen in) ([a-z]+(?:-[a-z]{2})?)", low)
+    if m and (m[1] in LANGUAGES or re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", m[1])):
+        code = LANGUAGES.get(m[1]) or m[1][:-2] + m[1][-2:].upper()
+        set_setting("speech_language", "" if m[1] == "english" else code)
+        return f"Okay, I'm now listening in {m[1]}."
     m = re.fullmatch(r"backup ai (on|off)", low)
     if m:
         set_setting("backup_ai", m[1] == "on")

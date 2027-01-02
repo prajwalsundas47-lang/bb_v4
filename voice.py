@@ -29,6 +29,15 @@ _WAKE_VARIANTS = ("bb", "b b", "be be", "baby", "bebe", "abby", "bebi", "beebee"
 _GREETING_WORDS = ("hey", "hi", "hello", "ok", "okay")
 
 
+_COMMANDS = ("scroll up", "scroll down", "swipe left", "swipe right", "swipe up",
+             "swipe down", "go back", "go home", "tap like")
+
+
+def _best(guesses):
+    """Of the recognizer's guesses, prefer one that is an exact command."""
+    return next((g for g in guesses if g.lower() in _COMMANDS), guesses[0])
+
+
 def _match_wake_word(word):
     word = word.strip(",.!?").lower()
     if not word:
@@ -48,7 +57,7 @@ def _extract_wake_command(text):
     words = re.sub(_LEADS, "", text.lower().strip()).split()
     for size in (2, 1):  # "b b" before "b"
         head = " ".join(words[:size])
-        if len(words) >= size and (head in ("b b", "be be", "bee bee") or
+        if len(words) >= size and (head in ("b b", "be be", "bee bee", "बीबी", "बी बी") or
                                    (size == 1 and (head == "bibi" or _match_wake_word(head)))):
             rest = " ".join(words[size:]).strip(" ,.!?")
             return "" if rest in _CALLS_ONLY else rest
@@ -154,7 +163,7 @@ if ANDROID:
             try:
                 matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if matches is not None and matches.size() > 0:
-                    self.on_result(matches.get(0), None)
+                    self.on_result(_best([matches.get(i) for i in range(matches.size())]), None)
                 else:
                     self.on_result(None, "No speech detected.")
             except Exception as e:
@@ -349,6 +358,7 @@ def speak_natural(text):
     threading.Thread(target=work, daemon=True).start()
 
 
+_tts_language = ["en-US"]
 busy = [False]  # True while the natural voice is being downloaded
 
 
@@ -363,6 +373,16 @@ def speak(text):
 
     quiet(False)
     _init_tts()
+    code = get_setting("speech_language") or "en-US"
+    if _tts_ready and code != _tts_language[0]:  # reply voice follows the language
+        try:
+            if code == "en-US":
+                _apply_saved_voice_or_default()
+            if code != "en-US" or not get_setting("tts_voice_name"):
+                _tts_engine.setLanguage(Locale.forLanguageTag(code))
+            _tts_language[0] = code
+        except Exception:
+            pass
 
     if _tts_failed:
         return "⚠️ TTS engine failed to start. Check Settings > Accessibility > Text-to-speech output."
@@ -474,7 +494,8 @@ def start_always_listening(on_wake_command, on_state_change=None):
                         _awake_until[0] = 0
                     else:
                         _awake_until[0] = time.time() + 30
-                        on_wake_command(command or None)
+                        from phone import nepali
+                        on_wake_command(nepali(command) or None)
         except Exception:
             pass
 
@@ -491,7 +512,9 @@ def start_always_listening(on_wake_command, on_state_change=None):
     def _build_intent():
         intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                        get_setting("speech_language") or Locale.getDefault().toString())
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         return intent
 
     def _restart_listening():
@@ -565,6 +588,7 @@ def start_listening(on_result):
                 from settings import get_setting
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
                                 get_setting("speech_language") or Locale.getDefault().toString())
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
 
                 _one_shot[0] = recognizer
                 recognizer.startListening(intent)
