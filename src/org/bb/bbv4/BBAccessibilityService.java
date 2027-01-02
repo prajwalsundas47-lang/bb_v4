@@ -67,6 +67,10 @@ public class BBAccessibilityService extends AccessibilityService {
             label = desc.toString();
         }
 
+        if (label == null && node.isEditable()) {
+            label = "(empty text box)";
+        }
+
         if (label != null && node.isVisibleToUser()) {
             Rect bounds = new Rect();
             node.getBoundsInScreen(bounds);
@@ -127,6 +131,17 @@ public class BBAccessibilityService extends AccessibilityService {
             }
         }
         return null;
+    }
+
+    /** Taps a point that describeScreen() reported. */
+    public boolean tapAt(int x, int y) {
+        return tap(x, y);
+    }
+
+    /** Package name of the app in front. */
+    public String currentApp() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        return root == null || root.getPackageName() == null ? "" : root.getPackageName().toString();
     }
 
     private boolean tap(int x, int y) {
