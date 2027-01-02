@@ -1,6 +1,5 @@
 import re
 import subprocess
-import threading
 
 import diagnostics
 import features
@@ -13,7 +12,7 @@ import longmem
 import phone
 import pilot
 from ai import think, pending
-from bb_notify import notify
+from bb_notify import in_background, notify
 from voice import stop_speaking
 from expert import ask_in_background
 from settings import get_setting
@@ -126,7 +125,7 @@ def run_later(text, job):
         finally:
             pending[0] -= 1
 
-    threading.Thread(target=work, daemon=True).start()
+    in_background(work)
     return "Let me think..."
 
 
@@ -144,5 +143,5 @@ def think_later(text, extra="", long=False):
         finally:
             pending[0] -= 1
 
-    threading.Thread(target=work, daemon=True).start()
+    in_background(work)
     return "Let me think..."

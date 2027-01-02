@@ -1,13 +1,12 @@
 """App control: the AI reads the screen and does a task one step at a time."""
 import json
 import re
-import threading
 import time
 
 import automation
 import longmem
 import providers
-from bb_notify import notify
+from bb_notify import in_background, notify
 
 MAX_STEPS = 15
 BLOCKED_APPS = ("bank", "esewa", "khalti", "imepay", "wallet", "paytm", "phonepe", "paisa",
@@ -168,7 +167,7 @@ def _go(confirmed=None):
 
     if automation.activity is not None:
         automation.activity.mActivity.moveTaskToBack(True)
-    threading.Thread(target=work, daemon=True).start()
+    in_background(work)
 
 
 def handle(text):

@@ -30,6 +30,19 @@ class Pilot(unittest.TestCase):
             self.assertEqual(pilot._ask("hi"), "ok")
         self.assertEqual(request.call_args[0][2]["model"], "m1")
 
+    def test_background_threads_detach(self):
+        import sys
+        from bb_notify import in_background
+        fake = mock.Mock()
+
+        def fail():
+            raise ValueError("x")
+
+        with mock.patch.dict(sys.modules, {"jnius": fake}), mock.patch("threading.excepthook"):
+            for job in (lambda: None, fail):
+                in_background(job).join()
+        self.assertEqual(fake.detach.call_count, 2)
+
     def test_actions(self):
         self.assertEqual(pilot.parse_action('```json\n{"do":"back"}\n```'), {"do": "back"})
         self.assertRaises(ValueError, pilot.parse_action, '{"do":"shell"}')

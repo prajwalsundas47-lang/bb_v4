@@ -8,7 +8,7 @@ import time
 import automation
 import longmem
 import reach
-from bb_notify import notify
+from bb_notify import in_background, notify
 from settings import get_setting, set_setting
 
 try:
@@ -189,7 +189,7 @@ def photo(question):
         if not files:
             notify(message or "No file picked.")
             return
-        threading.Thread(target=lambda: notify(ask(files, question)), daemon=True).start()
+        in_background(lambda: notify(ask(files, question)))
 
     pick(done)
     return "Pick the file."
