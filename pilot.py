@@ -31,11 +31,13 @@ def blocked(name):
     name = name.lower().replace(" ", "")
     return any(word in name for word in BLOCKED_APPS)
 
-SAFE_APPS = ("org.bb.", "com.google.android.youtube", "com.whatsapp")
+MONEY_APPS = ("sbi", "f1soft", "mbank", "ebank", "finance", "money", "upi")
 
 
 def safe_app(package):
-    return package.startswith(SAFE_APPS) or "launcher" in package
+    """Every app except banking, money, password and system settings apps."""
+    name = package.lower()
+    return bool(name) and not blocked(name) and not any(w in name for w in MONEY_APPS)
 
 
 def parse_action(reply):

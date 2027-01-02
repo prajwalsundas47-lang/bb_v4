@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import ssl
 import threading
 import time
@@ -63,6 +64,34 @@ def _work(service, path, key, question):
         speak(reply)
     from jnius import detach
     detach()
+
+
+def locate(service, path, target):
+    """Find an icon or button in a screenshot. Returns (x, y) in thousandths, or None."""
+    key = get_setting("gemini_api_key")
+    if not key:
+        return None
+    service.captureScreen(path)
+    for _ in range(50):
+        if service.getCaptureState() != "busy":
+            break
+        time.sleep(0.1)
+    if service.getCaptureState() != "ok":
+        return None
+    try:
+        reply = _ask(path, [], key,
+                     "Find this button or icon: " + target + ". Count matches from the top. "
+                     'Reply with only JSON: {"point": [y, x]} using 0-1000, '
+                     'or {"point": null} if it is not visible.')
+    finally:
+        os.remove(path)
+    if reply.startswith("Gemini error"):
+        raise RuntimeError(reply)
+    found = re.search(r'"point"\s*:\s*\[\s*(\d+)\s*,\s*(\d+)', reply)
+    if not found:
+        return None
+    y, x = int(found[1]), int(found[2])
+    return (x, y) if x <= 1000 and y <= 1000 else None
 
 
 def _ask(path, items, key, question):
